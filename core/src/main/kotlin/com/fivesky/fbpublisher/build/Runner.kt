@@ -1,0 +1,290 @@
+package com.fivesky.fbpublisher.build
+
+import com.fivesky.fbpublisher.model.Project
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import java.io.File
+
+/** A single line of output emitted while running a pipeline. */
+sealed interface LogLine {
+    val text: String
+
+    data class Cmd(override val text: String) : LogLine
+    data class Out(override val text: String) : LogLine
+    data class Info(override val text: String) : LogLine
+    data class Success(override val text: String) : LogLine
+    data class Failure(override val text: String) : LogLine
+}
+
+object Runner {
+
+    /** Resolve the firebase CLI, tolerating a PATH that lacks the npm global bin dir. */
+    fun firebaseBinary(): String {
+        val candidates = listOf(
+            File(System.getProperty("user.home"), ".npm-global/bin/firebase"),
+            File("/usr/local/bin/firebase"),
+            File("/usr/bin/firebase"),
+        )
+        return candidates.firstOrNull { it.canExecute() }?.absolutePath ?: "firebase"
+    }
+
+    private fun nodeMajor(node: File): Int = runCatching {
+        val p = ProcessBuilder(node.absolutePath, "--version").redirectErrorStream(true).start()
+        val v = p.inputStream.bufferedReader().readText().trim().removePrefix("v")
+        p.waitFor()
+        v.substringBefore('.').toInt()
+    }.getOrDefault(-1)
+
+    /**
+     * firebase-tools 15+ requires Node >= 20. The `node` on the app's PATH may be older, so if
+     * needed we locate a newer Node (nvm / fnm / gradle-managed) and prepend its bin dir to the
+     * child process PATH. Returns null when the default node is already recent enough.
+     */
+    fun nodeBinDir(): String? {
+        val onPath = runCatching {
+            val p = ProcessBuilder("node", "--version").redirectErrorStream(true).start()
+            val v = p.inputStream.bufferedReader().readText().trim().removePrefix("v")
+            p.waitFor()
+            v.substringBefore('.').toIntOrNull() ?: -1
+        }.getOrDefault(-1)
+        if (onPath >= 20) return null
+
+        val home = System.getProperty("user.home")
+        val roots = listOf(
+            File(home, ".nvm/versions/node") to "bin",
+            File(home, ".gradle/nodejs") to "bin",
+            File(home, ".fnm/node-versions") to "installation/bin",
+        )
+        return roots
+            .flatMap { (root, sub) -> root.listFiles()?.map { File(it, sub) } ?: emptyList() }
+            .filter { File(it, "node").canExecute() }
+            .map { it to nodeMajor(File(it, "node")) }
+            .filter { it.second >= 20 }
+            .maxByOrNull { it.second }
+            ?.first?.absolutePath
+    }
+
+    /** Run [command] in [workingDir], streaming merged stdout/stderr through [onLine]. Blocking. */
+    private fun exec(
+        command: List<String>,
+        workingDir: File,
+        onLine: (LogLine) -> Unit,
+        prependPath: String? = null,
+    ): Int {
+        onLine(LogLine.Cmd("\$ ${command.joinToString(" ")}"))
+        val pb = ProcessBuilder(command)
+            .directory(workingDir)
+            .redirectErrorStream(true)
+        if (prependPath != null) {
+            val env = pb.environment()
+            env["PATH"] = prependPath + File.pathSeparator + (env["PATH"] ?: "")
+            onLine(LogLine.Info("Using Node from $prependPath"))
+        }
+        val process = pb.start()
+        process.inputStream.bufferedReader().use { reader ->
+            reader.forEachLine { onLine(LogLine.Out(it)) }
+        }
+        return process.waitFor()
+    }
+
+    /** Newest APK produced under build/outputs, optionally filtered by [Project.apkFilter]. */
+    fun findApk(project: Project, notBefore: Long): File? {
+        val root = File(project.path)
+        if (!root.isDirectory) return null
+        return root.walkTopDown()
+            .onEnter { it.name != ".git" }
+            .filter {
+                it.isFile &&
+                    it.extension.equals("apk", ignoreCase = true) &&
+                    it.path.replace('\\', '/').contains("/build/outputs/") &&
+                    it.lastModified() >= notBefore - 5_000 &&
+                    (project.apkFilter.isBlank() || it.name.contains(project.apkFilter))
+            }
+            .maxByOrNull { it.lastModified() }
+    }
+
+    /** Run gradle build only. Returns true on success. */
+    suspend fun build(project: Project, onLine: (LogLine) -> Unit): Boolean = withContext(Dispatchers.IO) {
+        val dir = File(project.path)
+        val gradlew = File(dir, if (isWindows()) "gradlew.bat" else "gradlew")
+        if (!gradlew.exists()) {
+            onLine(LogLine.Failure("gradlew not found in ${dir.path}"))
+            return@withContext false
+        }
+        gradlew.setExecutable(true)
+        val cmd = listOf(gradlew.absolutePath) + project.gradleTask.trim().split(Regex("\\s+"))
+        onLine(LogLine.Info("Building ${project.name}…"))
+        val code = exec(cmd, dir, onLine)
+        if (code == 0) {
+            onLine(LogLine.Success("Build succeeded"))
+            true
+        } else {
+            onLine(LogLine.Failure("Build failed (exit $code)"))
+            false
+        }
+    }
+
+    /** Upload [apk] to Firebase App Distribution. Returns true on success. */
+    suspend fun distribute(project: Project, apk: File, onLine: (LogLine) -> Unit): Boolean =
+        withContext(Dispatchers.IO) {
+            if (project.firebaseAppId.isBlank()) {
+                onLine(LogLine.Failure("Firebase App ID is empty — set it in the project settings"))
+                return@withContext false
+            }
+            val cmd = buildList {
+                add(firebaseBinary())
+                add("appdistribution:distribute")
+                add(apk.absolutePath)
+                add("--app"); add(project.firebaseAppId)
+                if (project.firebaseGroups.isNotBlank()) { add("--groups"); add(project.firebaseGroups) }
+                if (project.firebaseTesters.isNotBlank()) { add("--testers"); add(project.firebaseTesters) }
+                if (project.releaseNotes.isNotBlank()) { add("--release-notes"); add(project.releaseNotes) }
+            }
+            onLine(LogLine.Info("Uploading ${apk.name} to Firebase…"))
+            val code = exec(cmd, File(project.path), onLine, prependPath = nodeBinDir())
+            if (code == 0) {
+                onLine(LogLine.Success("Distributed to Firebase App Distribution"))
+                true
+            } else {
+                onLine(LogLine.Failure("Firebase upload failed (exit $code)"))
+                false
+            }
+        }
+
+    /** Build, locate the APK, then distribute it. */
+    suspend fun buildAndDistribute(project: Project, onLine: (LogLine) -> Unit): Boolean {
+        val start = System.currentTimeMillis()
+        if (!build(project, onLine)) return false
+        val apk = findApk(project, start)
+        if (apk == null) {
+            onLine(LogLine.Failure("No APK found under build/outputs — check the task or set an APK filter"))
+            return false
+        }
+        onLine(LogLine.Info("Found APK: ${apk.path}"))
+        return distribute(project, apk, onLine)
+    }
+
+    /** Distribute the most recent existing APK without rebuilding. */
+    suspend fun distributeExisting(project: Project, onLine: (LogLine) -> Unit): Boolean {
+        val apk = findApk(project, 0)
+        if (apk == null) {
+            onLine(LogLine.Failure("No existing APK found under build/outputs"))
+            return false
+        }
+        onLine(LogLine.Info("Using APK: ${apk.path}"))
+        return distribute(project, apk, onLine)
+    }
+
+    /** Resolve the Android SDK root from env or common install locations. */
+    private fun androidSdkRoot(): File? {
+        val candidates = buildList {
+            (System.getenv("ANDROID_HOME") ?: System.getenv("ANDROID_SDK_ROOT"))
+                ?.takeIf { it.isNotBlank() }?.let { add(File(it)) }
+            val home = System.getProperty("user.home")
+            add(File(home, "Android/Sdk"))
+            add(File(home, "Library/Android/sdk")) // macOS
+            add(File(System.getenv("LOCALAPPDATA") ?: home, "Android/Sdk")) // Windows
+        }
+        return candidates.firstOrNull { it.isDirectory }
+    }
+
+    private fun exe(name: String) = if (isWindows()) "$name.exe" else name
+
+    /** Locate the adb binary, tolerating a PATH that lacks the SDK platform-tools dir. */
+    fun adbBinary(): String {
+        androidSdkRoot()?.let { sdk ->
+            val adb = File(sdk, "platform-tools/${exe("adb")}")
+            if (adb.canExecute()) return adb.absolutePath
+        }
+        return "adb"
+    }
+
+    /** Newest aapt in the SDK build-tools, used to read an APK's package + launcher activity. */
+    private fun aaptBinary(): File? {
+        val sdk = androidSdkRoot() ?: return null
+        return File(sdk, "build-tools").listFiles()
+            ?.filter { it.isDirectory }
+            ?.sortedByDescending { it.name }
+            ?.map { File(it, exe("aapt")) }
+            ?.firstOrNull { it.canExecute() }
+    }
+
+    data class ApkLaunchInfo(val packageName: String, val launchActivity: String?)
+
+    /** Read the package name and launcher activity from [apk] via `aapt dump badging`. */
+    fun readApkLaunchInfo(apk: File): ApkLaunchInfo? {
+        val aapt = aaptBinary() ?: return null
+        return runCatching {
+            val p = ProcessBuilder(aapt.absolutePath, "dump", "badging", apk.absolutePath)
+                .redirectErrorStream(true).start()
+            val out = p.inputStream.bufferedReader().readText()
+            p.waitFor()
+            val pkg = Regex("""package: name='([^']+)'""").find(out)?.groupValues?.get(1)
+                ?: return@runCatching null
+            val act = Regex("""launchable-activity: name='([^']+)'""").find(out)?.groupValues?.get(1)
+            ApkLaunchInfo(pkg, act)
+        }.getOrNull()
+    }
+
+    /** Count devices/emulators reported by `adb devices` in the "device" (ready) state. */
+    private fun connectedDevices(adb: String): Int = runCatching {
+        val p = ProcessBuilder(adb, "devices").redirectErrorStream(true).start()
+        val out = p.inputStream.bufferedReader().readText()
+        p.waitFor()
+        out.lineSequence().drop(1).map { it.trim() }.count { it.endsWith("\tdevice") }
+    }.getOrDefault(0)
+
+    /** Install [apk] onto a connected device/emulator and launch it via adb. Returns true on success. */
+    suspend fun installAndLaunch(project: Project, apk: File, onLine: (LogLine) -> Unit): Boolean =
+        withContext(Dispatchers.IO) {
+            val adb = adbBinary()
+            val dir = File(project.path)
+
+            if (connectedDevices(adb) == 0) {
+                onLine(LogLine.Failure("No device/emulator connected — start one and check `adb devices`"))
+                return@withContext false
+            }
+
+            onLine(LogLine.Info("Installing ${apk.name}…"))
+            if (exec(listOf(adb, "install", "-r", apk.absolutePath), dir, onLine) != 0) {
+                onLine(LogLine.Failure("adb install failed"))
+                return@withContext false
+            }
+
+            val info = readApkLaunchInfo(apk)
+            if (info == null) {
+                onLine(LogLine.Failure("Installed, but couldn't read the package name from the APK (aapt not found)"))
+                return@withContext false
+            }
+
+            onLine(LogLine.Info("Launching ${info.packageName}…"))
+            val launchCmd = if (info.launchActivity != null) {
+                listOf(adb, "shell", "am", "start", "-n", "${info.packageName}/${info.launchActivity}")
+            } else {
+                // Fall back to the launcher intent when the manifest has no explicit launchable activity.
+                listOf(adb, "shell", "monkey", "-p", info.packageName, "-c", "android.intent.category.LAUNCHER", "1")
+            }
+            if (exec(launchCmd, dir, onLine) == 0) {
+                onLine(LogLine.Success("Launched ${info.packageName}"))
+                true
+            } else {
+                onLine(LogLine.Failure("Launch failed"))
+                false
+            }
+        }
+
+    /** Build, locate the APK, then install and launch it on a device/emulator. */
+    suspend fun buildAndLaunch(project: Project, onLine: (LogLine) -> Unit): Boolean {
+        val start = System.currentTimeMillis()
+        if (!build(project, onLine)) return false
+        val apk = findApk(project, start)
+        if (apk == null) {
+            onLine(LogLine.Failure("No APK found under build/outputs — check the task or set an APK filter"))
+            return false
+        }
+        onLine(LogLine.Info("Found APK: ${apk.path}"))
+        return installAndLaunch(project, apk, onLine)
+    }
+
+    private fun isWindows() = System.getProperty("os.name").lowercase().contains("win")
+}

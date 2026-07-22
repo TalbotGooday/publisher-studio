@@ -1,0 +1,122 @@
+# Firebase Publisher
+
+Десктопний застосунок (Compose Multiplatform Desktop, Kotlin) для керування Android-проєктами:
+зберігає список проєктів, збирає білд через Gradle і завантажує APK у **Firebase App Distribution**.
+
+## Можливості
+
+- **Автододавання перетягуванням**: перетягни теку(и) Android-проєкту у вікно — застосунок
+  знаходить `google-services.json`, витягує **Firebase App ID** (`mobilesdk_app_id`) і package name
+  для кожного зареєстрованого застосунку та створює готові конфігурації (по одній на кожен app).
+  Якщо `google-services.json` немає — проєкт усе одно додається з порожнім App ID для ручного заповнення.
+- **Читання flavor'ів + per-flavor App ID**: застосунок парсить `productFlavors { … }` у
+  `build.gradle[.kts]` модуля (де лежить `google-services.json`) — підтримує Groovy (`dev { }`) і
+  Kotlin DSL (`create("dev")`, `register(...)`), ігнорує закоментовані та вкладені блоки. Для
+  кожного flavor'а витягує його `firebaseAppDistribution { appId = …; groups = … }`, тож вибір
+  flavor'а одразу підставляє **правильний App ID** (і groups, якщо поле порожнє). Кнопка **Re-scan**
+  оновлює список.
+- **Вибір типу білда**: випадайка **Release / Debug** — таск компонується як
+  `assemble<Flavor><BuildType>` (напр. `assembleBeekeeperDebug`). Debug-білд теж вантажиться у Firebase.
+- Список Android-проєктів із персистентним збереженням (`~/.firebase-publisher/projects.json`).
+- Для кожного проєкту налаштовуються: шлях, Gradle-таск, App ID, групи/тестери, release notes.
+- Чотири дії:
+  - **Build** — лише `./gradlew <task>`;
+  - **Build & Distribute** — білд, автопошук APK, завантаження у Firebase;
+  - **Build & Launch** — білд, `adb install -r` на підключений девайс/емулятор і запуск застосунку
+    (package + launcher activity читаються з APK через `aapt dump badging`);
+  - **Distribute last APK** — завантажити останній зібраний APK без ребілду.
+- Живий лог виконання з підсвіткою.
+- Індикатор наявності/версії `firebase` CLI.
+
+## Вимоги
+
+- **JDK 17** (є в системі).
+- **Firebase CLI** (`firebase-tools`), авторизований через `firebase login`.
+  - firebase-tools 15+ потребує **Node.js ≥ 20**. Якщо `node` у PATH старіший, застосунок
+    автоматично шукає новіший Node (`~/.nvm`, `~/.gradle/nodejs`, `~/.fnm`) і підставляє його
+    у PATH лише для виклику `firebase` — див. `Runner.nodeBinDir()`.
+- Кожен Android-проєкт має власний `gradlew` у своїй теці.
+- Для **Build & Launch** / `fbpub launch` — Android SDK з `adb` (platform-tools) і `aapt`
+  (build-tools) та підключений девайс/емулятор. SDK шукається в `$ANDROID_HOME` /
+  `$ANDROID_SDK_ROOT`, далі `~/Android/Sdk` (Linux), `~/Library/Android/sdk` (macOS).
+
+## Запуск
+
+```bash
+./gradlew :app:run
+```
+
+## CLI — `fbpub`
+
+Той самий рушій, але з терміналу (зручно для автоматизації / скриптів / агентів). Читає той самий
+`~/.firebase-publisher/projects.json`, тож проєкти, налаштовані у GUI, доступні **за іменем**.
+
+```bash
+./fbpub list                                              # проєкти
+./fbpub info calendar                                     # деталі + per-flavor App ID
+./fbpub distribute calendar --flavor beekeeper --type debug   # білд + заливка у Firebase
+./fbpub launch calendar --flavor beekeeper --type debug    # білд + install на девайс + запуск
+./fbpub build calendar --type release                     # тільки білд
+./fbpub add /path/to/project                              # аналіз google-services.json → додати
+./fbpub flavors calendar                                  # пересканувати flavor'и
+./fbpub gui                                               # десктопний застосунок
+```
+
+- `--flavor` компонує таск `assemble<Flavor><Type>` **і** підставляє App ID цього flavor'а.
+- `--type debug|release` (типово — з таска проєкту). `--no-build` бере останній зібраний APK без
+  ребілда (для `distribute` і `launch`).
+- `launch` (аліас `run`) = `Build & Launch` з GUI: потребує `adb`/`aapt` і девайса в `adb devices`.
+- Exit code 0 = успіх. Перший запуск сам збирає jar; `./fbpub --rebuild …` оновлює його після змін коду.
+
+Standalone jar: `core/build/cli/fbpub.jar` (~4 МБ, без Compose) — `./gradlew :core:cliJar`.
+
+**Встановлення в систему** (щоб звати просто `fbpub` звідусіль):
+```bash
+ln -sf "$PWD/fbpub" ~/.local/bin/fbpub    # ~/.local/bin має бути в $PATH
+```
+Обгортка стійка до симлінків (`readlink -f`), тож jar/gradle резолвляться відносно репозиторію.
+
+**Автодоповнення bash** (команди, імена проєктів, `--type`, `--flavor` цього проєкту):
+```bash
+ln -sf "$PWD/completions/fbpub.bash" ~/.local/share/bash-completion/completions/fbpub
+```
+Активується у новій сесії (або `source completions/fbpub.bash` тут і зараз).
+
+## Збірка нативного пакета
+
+```bash
+./gradlew :app:packageDeb        # .deb
+./gradlew :app:packageAppImage   # AppImage
+```
+
+## Налаштування проєкту в застосунку
+
+| Поле | Приклад | Нотатка |
+|------|---------|---------|
+| Name | `Allyz` | Довільна назва |
+| Project path | `/home/me/projects/allyz` | Тека з `gradlew` |
+| Gradle task | `assembleRelease` або `assembleFreeRelease` | Кастомний таск/флейвор |
+| APK name filter | `free-release` | Опційно, якщо таск дає кілька APK |
+| Firebase App ID | `1:1234567890:android:abcdef` | З Firebase console |
+| Tester groups | `qa,beta` | Через кому |
+| Testers emails | `a@x.com,b@x.com` | Через кому |
+| Release notes | `New build` | Опційно |
+
+APK шукається серед `**/build/outputs/**/*.apk`, свіжіших за момент старту білда.
+
+## Структура (мультимодульна)
+
+```
+fbpub                        обгортка CLI
+core/  (без Compose — спільне ядро, використовується і GUI, і CLI)
+└── com/fivesky/fbpublisher/
+    ├── model/Project.kt         модель (kotlinx.serialization)
+    ├── model/Store.kt           персистентність у ~/.firebase-publisher/projects.json
+    ├── analyze/ProjectAnalyzer.kt  розбір google-services.json + productFlavors
+    ├── build/Runner.kt          gradle build + пошук APK + firebase distribute (+ Node shim)
+    └── cli/Main.kt              CLI-entrypoint `fbpub`
+app/   (Compose Desktop GUI, залежить від :core)
+└── com/fivesky/fbpublisher/
+    ├── Main.kt                  вікно застосунку
+    └── ui/App.kt               UI (список, редактор, лог, drag&drop, flavor/build пікери)
+```

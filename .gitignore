@@ -1,0 +1,11 @@
+.gradle/
+# Anchored so they only match build dirs of the root/modules — the Kotlin package
+# com/fivesky/fbpublisher/build/ (Runner.kt) must stay tracked.
+/build/
+/*/build/
+.kotlin/
+*.log
+.idea/
+.DS_Store
+local.properties
+.claude/settings.local.json

@@ -1,0 +1,32 @@
+import org.jetbrains.compose.desktop.application.dsl.TargetFormat
+
+plugins {
+    kotlin("jvm")
+    id("org.jetbrains.kotlin.plugin.compose")
+    id("org.jetbrains.compose")
+}
+
+kotlin {
+    jvmToolchain(17)
+}
+
+dependencies {
+    implementation(project(":core"))
+    implementation(compose.desktop.currentOs)
+    implementation(compose.material3)
+    implementation(compose.materialIconsExtended)
+    implementation("org.jetbrains.kotlinx:kotlinx-coroutines-swing:1.9.0")
+}
+
+compose.desktop {
+    application {
+        mainClass = "com.fivesky.fbpublisher.MainKt"
+        nativeDistributions {
+            targetFormats(TargetFormat.Deb, TargetFormat.AppImage)
+            packageName = "firebase-publisher"
+            packageVersion = "1.0.0"
+            description = "Manage Android projects: build and distribute to Firebase App Distribution"
+            vendor = "5sky"
+        }
+    }
+}

@@ -1,0 +1,255 @@
+package com.fivesky.fbpublisher.cli
+
+import com.fivesky.fbpublisher.analyze.ProjectAnalyzer
+import com.fivesky.fbpublisher.build.LogLine
+import com.fivesky.fbpublisher.build.Runner
+import com.fivesky.fbpublisher.model.Project
+import com.fivesky.fbpublisher.model.Store
+import kotlinx.coroutines.runBlocking
+import java.io.File
+import kotlin.system.exitProcess
+
+/**
+ * `fbpub` — command-line front-end over the same core (Store / ProjectAnalyzer / Runner) that the
+ * desktop app uses. Reads the same `~/.firebase-publisher/projects.json`, so projects configured in
+ * the GUI are addressable by name here.
+ */
+fun main(args: Array<String>) {
+    if (args.isEmpty()) { usage(); exitProcess(2) }
+    val rest = args.drop(1)
+    when (args[0]) {
+        "list", "ls" -> cmdList()
+        "info" -> cmdInfo(rest)
+        "add" -> cmdAdd(rest)
+        "flavors" -> cmdFlavors(rest)
+        "build" -> exitProcess(cmdRun(rest, distribute = false))
+        "distribute", "dist" -> exitProcess(cmdRun(rest, distribute = true))
+        "launch", "run" -> exitProcess(cmdLaunch(rest))
+        "-h", "--help", "help" -> usage()
+        else -> { System.err.println("Unknown command: ${args[0]}\n"); usage(); exitProcess(2) }
+    }
+}
+
+// ---- commands ----
+
+private fun cmdList() {
+    val projects = Store.load()
+    if (projects.isEmpty()) { println("No projects. Add one:  fbpub add <path>"); return }
+    projects.forEach { p ->
+        println(p.name)
+        println("  path:    ${p.path}")
+        println("  task:    ${p.gradleTask}")
+        println("  appId:   ${p.firebaseAppId.ifBlank { "(none)" }}")
+        if (p.flavors.isNotEmpty()) println("  flavors: ${p.flavors.joinToString()}")
+    }
+}
+
+private fun cmdInfo(args: List<String>) {
+    val p = resolve(args.firstOrNull() ?: fail("Usage: fbpub info <name>"))
+    println("name:     ${p.name}")
+    println("path:     ${p.path}")
+    println("task:     ${p.gradleTask}")
+    println("appId:    ${p.firebaseAppId.ifBlank { "(none)" }}")
+    println("groups:   ${p.firebaseGroups.ifBlank { "(none)" }}")
+    println("testers:  ${p.firebaseTesters.ifBlank { "(none)" }}")
+    println("flavors:  ${if (p.flavors.isEmpty()) "(none)" else p.flavors.joinToString()}")
+    p.flavors.forEach { f ->
+        val id = p.flavorAppIds[f]?.let { " appId=$it" } ?: ""
+        val g = p.flavorGroups[f]?.let { " groups=$it" } ?: ""
+        if (id.isNotEmpty() || g.isNotEmpty()) println("    - $f$id$g")
+    }
+}
+
+private fun cmdAdd(args: List<String>) {
+    val path = args.firstOrNull() ?: fail("Usage: fbpub add <path>")
+    val result = ProjectAnalyzer.analyze(File(path))
+    result.messages.forEach { println(it) }
+    val projects = Store.load().toMutableList()
+    var added = 0
+    for (np in result.projects) {
+        if (projects.any { it.path == np.path && it.firebaseAppId == np.firebaseAppId }) {
+            println("  already exists: ${np.name}")
+        } else {
+            projects.add(np); added++
+        }
+    }
+    if (added > 0) { Store.save(projects); println("Added $added project(s).") } else println("Nothing added.")
+}
+
+private fun cmdFlavors(args: List<String>) {
+    val name = args.firstOrNull() ?: fail("Usage: fbpub flavors <name>")
+    val projects = Store.load().toMutableList()
+    val idx = projects.indexOfFirst { it.name.equals(name, ignoreCase = true) }
+    if (idx < 0) fail("No project named '$name'")
+    val fl = ProjectAnalyzer.flavorsForProject(File(projects[idx].path))
+    projects[idx] = projects[idx].copy(
+        flavors = fl.map { it.name },
+        flavorAppIds = fl.mapNotNull { f -> f.appId?.let { f.name to it } }.toMap(),
+        flavorGroups = fl.mapNotNull { f -> f.groups?.let { f.name to it } }.toMap(),
+    )
+    Store.save(projects)
+    if (fl.isEmpty()) {
+        println("No product flavors found.")
+    } else {
+        fl.forEach { println("${it.name}   appId=${it.appId ?: "-"}   groups=${it.groups ?: "-"}") }
+    }
+}
+
+private fun cmdRun(args: List<String>, distribute: Boolean): Int {
+    val o = Opts(args)
+    val name = o.positional.firstOrNull()
+        ?: return usageErr("fbpub ${if (distribute) "distribute" else "build"} <name> [--flavor F] [--type debug|release]" +
+            if (distribute) " [--groups G] [--notes N] [--no-build]" else "")
+    val type = o.flags["type"]?.lowercase()
+    if (type != null && type !in setOf("debug", "release")) return usageErr("--type must be 'debug' or 'release'")
+
+    val eff = effective(resolve(name), o.flags["flavor"], type, o.flags["groups"], o.flags["notes"])
+    println("Project: ${eff.name}")
+    println("Task:    ${eff.gradleTask}")
+    if (distribute) {
+        println("App ID:  ${eff.firebaseAppId.ifBlank { "(none — set it or pass a flavor with an appId)" }}")
+        if (eff.firebaseGroups.isNotBlank()) println("Groups:  ${eff.firebaseGroups}")
+    }
+    println()
+    val ok = runBlocking {
+        when {
+            !distribute -> Runner.build(eff, ::printLine)
+            "no-build" in o.bools -> Runner.distributeExisting(eff, ::printLine)
+            else -> Runner.buildAndDistribute(eff, ::printLine)
+        }
+    }
+    return if (ok) 0 else 1
+}
+
+private fun cmdLaunch(args: List<String>): Int {
+    val o = Opts(args)
+    val name = o.positional.firstOrNull()
+        ?: return usageErr("fbpub launch <name> [--flavor F] [--type debug|release] [--no-build]")
+    val type = o.flags["type"]?.lowercase()
+    if (type != null && type !in setOf("debug", "release")) return usageErr("--type must be 'debug' or 'release'")
+
+    val eff = effective(resolve(name), o.flags["flavor"], type, null, null)
+    println("Project: ${eff.name}")
+    println("Task:    ${eff.gradleTask}")
+    println()
+    val ok = runBlocking {
+        if ("no-build" in o.bools) {
+            val apk = Runner.findApk(eff, 0)
+            if (apk == null) { printLine(LogLine.Failure("No existing APK found under build/outputs")); false }
+            else { printLine(LogLine.Info("Using APK: ${apk.path}")); Runner.installAndLaunch(eff, apk, ::printLine) }
+        } else {
+            Runner.buildAndLaunch(eff, ::printLine)
+        }
+    }
+    return if (ok) 0 else 1
+}
+
+// ---- helpers ----
+
+/** Apply flavor/type/groups/notes overrides, mirroring the desktop BuildPicker logic. */
+private fun effective(p: Project, flavor: String?, type: String?, groups: String?, notes: String?): Project {
+    val match = Regex("""assemble(\w*?)(Release|Debug)\b""").find(p.gradleTask)
+    val curFlavor = match?.groupValues?.get(1).orEmpty().replaceFirstChar { it.lowercase() }
+    val curType = match?.groupValues?.get(2) ?: "Release"
+
+    val fl = flavor ?: curFlavor
+    val ty = (type ?: curType).replaceFirstChar { it.uppercase() }
+    val task = "assemble${fl.replaceFirstChar { it.uppercase() }}$ty"
+
+    var r = p.copy(gradleTask = task)
+    if (flavor != null && fl.isNotBlank()) {
+        p.flavorAppIds[fl]?.let { r = r.copy(firebaseAppId = it) }
+        p.flavorGroups[fl]?.let { g -> if (r.firebaseGroups.isBlank()) r = r.copy(firebaseGroups = g) }
+    }
+    if (groups != null) r = r.copy(firebaseGroups = groups)
+    if (notes != null) r = r.copy(releaseNotes = notes)
+    return r
+}
+
+private fun resolve(name: String): Project {
+    val projects = Store.load()
+    val exact = projects.filter { it.name.equals(name, ignoreCase = true) }
+    val matches = exact.ifEmpty { projects.filter { it.id.startsWith(name) } }
+    return when {
+        matches.isEmpty() -> fail("No project matching '$name'. Try:  fbpub list")
+        matches.size > 1 -> fail("Ambiguous '$name': ${matches.joinToString { it.name }}")
+        else -> matches.first()
+    }
+}
+
+private fun printLine(l: LogLine) {
+    val prefix = when (l) {
+        is LogLine.Cmd -> "" // Runner already prefixes the command with "$ "
+        is LogLine.Info -> "· "
+        is LogLine.Success -> "✓ "
+        is LogLine.Failure -> "✗ "
+        is LogLine.Out -> ""
+    }
+    println(prefix + l.text)
+}
+
+private fun fail(message: String): Nothing {
+    System.err.println(message)
+    exitProcess(3)
+}
+
+private fun usageErr(usage: String): Int {
+    System.err.println("Usage: $usage")
+    return 2
+}
+
+private fun usage() {
+    println(
+        """
+        fbpub — Firebase Publisher CLI
+
+        Commands:
+          gui                                      launch the desktop app
+          list                                     list configured projects
+          info <name>                              show one project's config + flavors
+          add <path>                               analyze a folder and add project(s)
+          flavors <name>                           re-scan product flavors (+ per-flavor appId)
+          build <name> [opts]                      run the Gradle build only
+          distribute <name> [opts]                 build, find the APK, upload to Firebase
+          launch <name> [opts]                     build, install the APK on a device, and run it
+
+        Options (build/distribute/launch):
+          --flavor <name>     product flavor  → task assemble<Flavor><Type> (also sets its appId)
+          --type <debug|release>   build type (default: from the project's stored task)
+          --groups <a,b>      tester groups override        (distribute)
+          --notes <text>      release notes override        (distribute)
+          --no-build          use the last built APK without rebuilding (distribute, launch)
+
+        launch requires the Android SDK (adb + aapt) and a connected device/emulator.
+
+        Projects live in ~/.firebase-publisher/projects.json (shared with the desktop app).
+        Requires: firebase CLI logged in (firebase login).
+        """.trimIndent(),
+    )
+}
+
+/** Minimal arg parser: positionals, `--key value` flags, and known boolean flags. */
+private class Opts(args: List<String>) {
+    val positional = mutableListOf<String>()
+    val flags = mutableMapOf<String, String>()
+    val bools = mutableSetOf<String>()
+
+    private val booleanKeys = setOf("no-build")
+
+    init {
+        var i = 0
+        while (i < args.size) {
+            val a = args[i]
+            if (a.startsWith("--")) {
+                val key = a.removePrefix("--")
+                if (key in booleanKeys) {
+                    bools += key; i++
+                } else {
+                    flags[key] = args.getOrNull(i + 1).orEmpty(); i += 2
+                }
+            } else {
+                positional += a; i++
+            }
+        }
+    }
+}

@@ -1,0 +1,93 @@
+# bash completion for the fbpub CLI
+# Auto-loaded by bash-completion when placed at
+#   ~/.local/share/bash-completion/completions/fbpub
+
+_fbpub_json="$HOME/.firebase-publisher/projects.json"
+
+# One project name per line (tolerates spaces in names).
+_fbpub_names() {
+    [ -f "$_fbpub_json" ] || return 0
+    grep -oE '"name"[[:space:]]*:[[:space:]]*"[^"]*"' "$_fbpub_json" \
+        | sed -E 's/.*:[[:space:]]*"([^"]*)"/\1/'
+}
+
+# Space-separated flavors of a given project (via python3 if available).
+_fbpub_flavors_for() {
+    local proj="$1"
+    [ -n "$proj" ] && [ -f "$_fbpub_json" ] || return 0
+    command -v python3 >/dev/null 2>&1 || return 0
+    python3 - "$proj" <<'PY' 2>/dev/null
+import json, os, sys
+try:
+    data = json.load(open(os.path.expanduser("~/.firebase-publisher/projects.json")))
+except Exception:
+    sys.exit()
+for p in data:
+    if p.get("name") == sys.argv[1]:
+        print(" ".join(p.get("flavors", [])))
+        break
+PY
+}
+
+# Positional args typed so far (skips flags and their values), before the current word.
+_fbpub_positionals() {
+    local i=2 w
+    while [ "$i" -lt "$COMP_CWORD" ]; do
+        w="${COMP_WORDS[$i]}"
+        case "$w" in
+            --flavor|--type|--groups|--notes) i=$((i + 2)); continue ;;
+            --*) i=$((i + 1)); continue ;;
+        esac
+        printf '%s\n' "$w"
+        i=$((i + 1))
+    done
+}
+
+_fbpub() {
+    local cur prev cmd
+    cur="${COMP_WORDS[COMP_CWORD]}"
+    prev="${COMP_WORDS[COMP_CWORD - 1]}"
+    cmd="${COMP_WORDS[1]}"
+    COMPREPLY=()
+
+    # subcommand itself
+    if [ "$COMP_CWORD" -eq 1 ]; then
+        COMPREPLY=( $(compgen -W "gui list info add flavors build distribute dist launch run help" -- "$cur") )
+        return
+    fi
+
+    # values for flags that take an argument
+    case "$prev" in
+        --type)
+            COMPREPLY=( $(compgen -W "debug release" -- "$cur") ); return ;;
+        --flavor)
+            local proj IFS=$'\n'
+            proj="$(_fbpub_positionals | head -n1)"
+            COMPREPLY=( $(compgen -W "$(_fbpub_flavors_for "$proj")" -- "$cur") ); return ;;
+        --groups|--notes)
+            return ;;  # free text — nothing to suggest
+    esac
+
+    case "$cmd" in
+        add)
+            COMPREPLY=( $(compgen -d -- "$cur") )
+            compopt -o filenames 2>/dev/null
+            return ;;
+        info|flavors|build|distribute|dist|launch|run)
+            local have IFS=$'\n'
+            have="$(_fbpub_positionals | head -n1)"
+            if [ -z "$have" ] && [[ "$cur" != --* ]]; then
+                COMPREPLY=( $(compgen -W "$(_fbpub_names)" -- "$cur") )
+            else
+                local flags="--flavor --type"
+                case "$cmd" in
+                    distribute|dist) flags="$flags --groups --notes --no-build" ;;
+                    launch|run) flags="$flags --no-build" ;;
+                esac
+                COMPREPLY=( $(compgen -W "$flags" -- "$cur") )
+            fi
+            return ;;
+    esac
+}
+
+complete -F _fbpub fbpub
