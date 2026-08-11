@@ -17,4 +17,4 @@ dependencyResolutionManagement {
 
 rootProject.name = "firebase-publisher"
 
-include(":core", ":app")
+include(":core", ":app", ":plugin")

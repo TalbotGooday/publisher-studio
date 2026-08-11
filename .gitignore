@@ -4,6 +4,7 @@
 /build/
 /*/build/
 .kotlin/
+.intellijPlatform/
 *.log
 .idea/
 .DS_Store

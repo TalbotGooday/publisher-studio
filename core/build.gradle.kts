@@ -10,7 +10,10 @@ kotlin {
 dependencies {
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-core:1.9.0")
     implementation("org.jetbrains.kotlinx:kotlinx-serialization-json:1.7.3")
+    testImplementation(kotlin("test"))
 }
+
+tasks.test { useJUnitPlatform() }
 
 // Standalone fat jar for the `fbpub` CLI (core deps only — no Compose/Skiko).
 tasks.register<Jar>("cliJar") {

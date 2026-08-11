@@ -5,6 +5,7 @@ import com.fivesky.fbpublisher.build.LogLine
 import com.fivesky.fbpublisher.build.Runner
 import com.fivesky.fbpublisher.model.Project
 import com.fivesky.fbpublisher.model.Store
+import com.fivesky.fbpublisher.model.withVariant
 import kotlinx.coroutines.runBlocking
 import java.io.File
 import kotlin.system.exitProcess
@@ -103,7 +104,7 @@ private fun cmdRun(args: List<String>, distribute: Boolean): Int {
     val type = o.flags["type"]?.lowercase()
     if (type != null && type !in setOf("debug", "release")) return usageErr("--type must be 'debug' or 'release'")
 
-    val eff = effective(resolve(name), o.flags["flavor"], type, o.flags["groups"], o.flags["notes"])
+    val eff = resolve(name).withVariant(o.flags["flavor"], type, o.flags["groups"], o.flags["notes"])
     println("Project: ${eff.name}")
     println("Task:    ${eff.gradleTask}")
     if (distribute) {
@@ -128,7 +129,7 @@ private fun cmdLaunch(args: List<String>): Int {
     val type = o.flags["type"]?.lowercase()
     if (type != null && type !in setOf("debug", "release")) return usageErr("--type must be 'debug' or 'release'")
 
-    val eff = effective(resolve(name), o.flags["flavor"], type, null, null)
+    val eff = resolve(name).withVariant(o.flags["flavor"], type)
     println("Project: ${eff.name}")
     println("Task:    ${eff.gradleTask}")
     println()
@@ -145,26 +146,6 @@ private fun cmdLaunch(args: List<String>): Int {
 }
 
 // ---- helpers ----
-
-/** Apply flavor/type/groups/notes overrides, mirroring the desktop BuildPicker logic. */
-private fun effective(p: Project, flavor: String?, type: String?, groups: String?, notes: String?): Project {
-    val match = Regex("""assemble(\w*?)(Release|Debug)\b""").find(p.gradleTask)
-    val curFlavor = match?.groupValues?.get(1).orEmpty().replaceFirstChar { it.lowercase() }
-    val curType = match?.groupValues?.get(2) ?: "Release"
-
-    val fl = flavor ?: curFlavor
-    val ty = (type ?: curType).replaceFirstChar { it.uppercase() }
-    val task = "assemble${fl.replaceFirstChar { it.uppercase() }}$ty"
-
-    var r = p.copy(gradleTask = task)
-    if (flavor != null && fl.isNotBlank()) {
-        p.flavorAppIds[fl]?.let { r = r.copy(firebaseAppId = it) }
-        p.flavorGroups[fl]?.let { g -> if (r.firebaseGroups.isBlank()) r = r.copy(firebaseGroups = g) }
-    }
-    if (groups != null) r = r.copy(firebaseGroups = groups)
-    if (notes != null) r = r.copy(releaseNotes = notes)
-    return r
-}
 
 private fun resolve(name: String): Project {
     val projects = Store.load()

@@ -1,0 +1,11 @@
+<idea-plugin>
+    <depends>com.intellij.modules.platform</depends>
+
+    <extensions defaultExtensionNs="com.intellij">
+        <toolWindow
+            id="Firebase Publisher"
+            anchor="bottom"
+            icon="AllIcons.Actions.Upload"
+            factoryClass="com.fivesky.fbpublisher.idea.FbpubToolWindowFactory" />
+    </extensions>
+</idea-plugin>

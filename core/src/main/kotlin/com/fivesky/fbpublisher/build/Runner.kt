@@ -2,6 +2,11 @@ package com.fivesky.fbpublisher.build
 
 import com.fivesky.fbpublisher.model.Project
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.runInterruptible
 import kotlinx.coroutines.withContext
 import java.io.File
 
@@ -64,13 +69,20 @@ object Runner {
             ?.first?.absolutePath
     }
 
-    /** Run [command] in [workingDir], streaming merged stdout/stderr through [onLine]. Blocking. */
-    private fun exec(
+    /**
+     * Run [command] in [workingDir], streaming merged stdout/stderr through [onLine].
+     *
+     * Suspend so it can honour coroutine cancellation (the Cancel button). The stdout read blocks
+     * and never returns on its own, so the wait runs in [runInterruptible]: cancelling the job
+     * interrupts that thread, the `finally` force-destroys the child, and destroying it closes the
+     * stream, which unblocks the reader coroutine.
+     */
+    private suspend fun exec(
         command: List<String>,
         workingDir: File,
         onLine: (LogLine) -> Unit,
         prependPath: String? = null,
-    ): Int {
+    ): Int = coroutineScope {
         onLine(LogLine.Cmd("\$ ${command.joinToString(" ")}"))
         val pb = ProcessBuilder(command)
             .directory(workingDir)
@@ -81,26 +93,63 @@ object Runner {
             onLine(LogLine.Info("Using Node from $prependPath"))
         }
         val process = pb.start()
-        process.inputStream.bufferedReader().use { reader ->
-            reader.forEachLine { onLine(LogLine.Out(it)) }
+        val reader = launch(Dispatchers.IO) {
+            process.inputStream.bufferedReader().forEachLine { onLine(LogLine.Out(it)) }
         }
-        return process.waitFor()
+        try {
+            val code = runInterruptible(Dispatchers.IO) { process.waitFor() }
+            reader.join()
+            code
+        } finally {
+            if (process.isAlive) {
+                // Kill descendants too: a child (gradle worker, sleep, adb helper) can keep the
+                // stdout pipe open, so the reader would otherwise block until it exits on its own.
+                val descendants = process.descendants().toList()
+                process.destroyForcibly()
+                descendants.forEach { it.destroyForcibly() }
+            }
+        }
     }
 
-    /** Newest APK produced under build/outputs, optionally filtered by [Project.apkFilter]. */
-    fun findApk(project: Project, notBefore: Long): File? {
+    /** Every APK under build/outputs matching [Project.apkFilter], newest first. */
+    private fun apkCandidates(project: Project): List<File> {
         val root = File(project.path)
-        if (!root.isDirectory) return null
+        if (!root.isDirectory) return emptyList()
         return root.walkTopDown()
             .onEnter { it.name != ".git" }
             .filter {
                 it.isFile &&
                     it.extension.equals("apk", ignoreCase = true) &&
                     it.path.replace('\\', '/').contains("/build/outputs/") &&
-                    it.lastModified() >= notBefore - 5_000 &&
                     (project.apkFilter.isBlank() || it.name.contains(project.apkFilter))
             }
-            .maxByOrNull { it.lastModified() }
+            .sortedByDescending { it.lastModified() }
+            .toList()
+    }
+
+    /** Newest APK produced under build/outputs, optionally filtered by [Project.apkFilter]. */
+    fun findApk(project: Project, notBefore: Long): File? =
+        apkCandidates(project).firstOrNull { it.lastModified() >= notBefore - 5_000 }
+
+    /**
+     * Locate the APK after a build started at [start]. Prefers one this build wrote, but falls back
+     * to the newest existing APK — Gradle leaves the file untouched when the task is UP-TO-DATE,
+     * so "build succeeded" does not imply a freshly stamped artifact.
+     */
+    private fun locateBuiltApk(project: Project, start: Long, onLine: (LogLine) -> Unit): File? {
+        findApk(project, start)?.let { return it }
+        // Match the variant the task asked for, so an up-to-date release build never falls back to
+        // a stale debug APK sitting elsewhere in the tree.
+        val variant = Regex("""assemble(\w*?)(Release|Debug)\b""").find(project.gradleTask)
+        val words = listOfNotNull(variant?.groupValues?.get(1), variant?.groupValues?.get(2))
+            .filter { it.isNotBlank() }
+            .map { it.lowercase() }
+        val stale = apkCandidates(project).firstOrNull { apk ->
+            val path = apk.path.replace('\\', '/').lowercase()
+            words.all { it in path }
+        } ?: return null
+        onLine(LogLine.Info("Build produced no new APK (task was up-to-date) — using the existing one"))
+        return stale
     }
 
     /** Run gradle build only. Returns true on success. */
@@ -115,6 +164,7 @@ object Runner {
         val cmd = listOf(gradlew.absolutePath) + project.gradleTask.trim().split(Regex("\\s+"))
         onLine(LogLine.Info("Building ${project.name}…"))
         val code = exec(cmd, dir, onLine)
+        currentCoroutineContext().ensureActive() // a cancelled build reports as cancelled, not failed
         if (code == 0) {
             onLine(LogLine.Success("Build succeeded"))
             true
@@ -142,6 +192,7 @@ object Runner {
             }
             onLine(LogLine.Info("Uploading ${apk.name} to Firebase…"))
             val code = exec(cmd, File(project.path), onLine, prependPath = nodeBinDir())
+            currentCoroutineContext().ensureActive()
             if (code == 0) {
                 onLine(LogLine.Success("Distributed to Firebase App Distribution"))
                 true
@@ -155,7 +206,7 @@ object Runner {
     suspend fun buildAndDistribute(project: Project, onLine: (LogLine) -> Unit): Boolean {
         val start = System.currentTimeMillis()
         if (!build(project, onLine)) return false
-        val apk = findApk(project, start)
+        val apk = locateBuiltApk(project, start, onLine)
         if (apk == null) {
             onLine(LogLine.Failure("No APK found under build/outputs — check the task or set an APK filter"))
             return false
@@ -246,7 +297,9 @@ object Runner {
             }
 
             onLine(LogLine.Info("Installing ${apk.name}…"))
-            if (exec(listOf(adb, "install", "-r", apk.absolutePath), dir, onLine) != 0) {
+            val installCode = exec(listOf(adb, "install", "-r", apk.absolutePath), dir, onLine)
+            currentCoroutineContext().ensureActive()
+            if (installCode != 0) {
                 onLine(LogLine.Failure("adb install failed"))
                 return@withContext false
             }
@@ -277,7 +330,7 @@ object Runner {
     suspend fun buildAndLaunch(project: Project, onLine: (LogLine) -> Unit): Boolean {
         val start = System.currentTimeMillis()
         if (!build(project, onLine)) return false
-        val apk = findApk(project, start)
+        val apk = locateBuiltApk(project, start, onLine)
         if (apk == null) {
             onLine(LogLine.Failure("No APK found under build/outputs — check the task or set an APK filter"))
             return false

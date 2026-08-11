@@ -89,6 +89,32 @@ ln -sf "$PWD/completions/fbpub.bash" ~/.local/share/bash-completion/completions/
 ./gradlew :app:packageAppImage   # AppImage
 ```
 
+## Плагін для Android Studio
+
+Той самий рушій (`:core`) як плагін IDE: tool window «Firebase Publisher» знизу — консоль
+і кнопки Build / Distribute / Run on Device, плюс пікери flavor і build type.
+
+```bash
+./gradlew :plugin:buildPlugin      # → plugin/build/distributions/plugin-1.0.0.zip
+```
+
+Встановлення: **Settings → Plugins → ⚙ → Install Plugin from Disk…** → вибрати цей zip → Restart.
+
+Плагін бере конфіг із того самого `~/.firebase-publisher/projects.json`, шукаючи проєкт за
+шляхом відкритої в IDE теки. Якщо його там немає — при першому запуску тека аналізується
+(`google-services.json` + flavors) і додається автоматично, як `fbpub add`.
+
+Корисне:
+
+```bash
+./gradlew :plugin:runIde                                  # пісочниця IDE з плагіном
+./gradlew :plugin:verifyPlugin -PverifyIde=/path/to/android-studio   # перевірка сумісності API
+```
+
+Збирається проти IntelliJ IDEA CE 2024.2 (`since-build 242`, без верхньої межі) — Android API не
+використовується, все через `gradlew` / `firebase` / `adb`, тому працює в Android Studio від
+Ladybug і новіших (перевірено verifier'ом на AI-261 / Studio 2026.1).
+
 ## Налаштування проєкту в застосунку
 
 | Поле | Приклад | Нотатка |
@@ -111,6 +137,7 @@ fbpub                        обгортка CLI
 core/  (без Compose — спільне ядро, використовується і GUI, і CLI)
 └── com/fivesky/fbpublisher/
     ├── model/Project.kt         модель (kotlinx.serialization)
+    ├── model/Variants.kt        flavor/build type → assemble-таск (спільне для CLI та плагіна)
     ├── model/Store.kt           персистентність у ~/.firebase-publisher/projects.json
     ├── analyze/ProjectAnalyzer.kt  розбір google-services.json + productFlavors
     ├── build/Runner.kt          gradle build + пошук APK + firebase distribute (+ Node shim)
@@ -119,4 +146,8 @@ app/   (Compose Desktop GUI, залежить від :core)
 └── com/fivesky/fbpublisher/
     ├── Main.kt                  вікно застосунку
     └── ui/App.kt               UI (список, редактор, лог, drag&drop, flavor/build пікери)
+plugin/ (плагін IntelliJ/Android Studio, залежить від :core)
+└── com/fivesky/fbpublisher/idea/
+    ├── FbpubService.kt          конфіг проєкту IDE, консоль, запуск/скасування
+    └── FbpubToolWindow.kt       tool window + кнопки та пікери
 ```

@@ -4,9 +4,14 @@ import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.draganddrop.dragAndDropTarget
+import androidx.compose.foundation.VerticalScrollbar
+import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -20,6 +25,8 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.rememberScrollbarAdapter
+import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
@@ -27,11 +34,13 @@ import androidx.compose.material.icons.filled.Build
 import androidx.compose.material.icons.filled.Clear
 import androidx.compose.material.icons.filled.ArrowDropDown
 import androidx.compose.material.icons.filled.CloudUpload
+import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.PhoneAndroid
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Divider
 import androidx.compose.material3.DropdownMenu
@@ -59,8 +68,16 @@ import androidx.compose.ui.draganddrop.DragAndDropEvent
 import androidx.compose.ui.draganddrop.DragAndDropTarget
 import androidx.compose.ui.draganddrop.awtTransferable
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.pointer.PointerIcon
+import androidx.compose.ui.input.pointer.pointerHoverIcon
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.fivesky.fbpublisher.analyze.ProjectAnalyzer
@@ -68,10 +85,15 @@ import com.fivesky.fbpublisher.build.LogLine
 import com.fivesky.fbpublisher.build.Runner
 import com.fivesky.fbpublisher.model.Project
 import com.fivesky.fbpublisher.model.Store
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.launch
 import java.awt.datatransfer.DataFlavor
 import java.io.File
+
+/** The long-running pipelines a toolbar button can start; also the id of the active one. */
+enum class RunAction { BUILD, DISTRIBUTE, LAUNCH, DISTRIBUTE_EXISTING }
 
 @OptIn(ExperimentalComposeUiApi::class, ExperimentalFoundationApi::class)
 @Composable
@@ -80,7 +102,10 @@ fun App() = MaterialTheme(colorScheme = darkColorScheme()) {
     val projects = remember { mutableStateListOf<Project>().apply { addAll(Store.load()) } }
     var selectedId by remember { mutableStateOf(projects.firstOrNull()?.id) }
     var draft by remember { mutableStateOf(projects.firstOrNull()) }
-    var running by remember { mutableStateOf(false) }
+    // Non-null while a pipeline runs; names which toolbar button is active (so it shows Cancel).
+    var activeAction by remember { mutableStateOf<RunAction?>(null) }
+    var runJob by remember { mutableStateOf<Job?>(null) }
+    val running = activeAction != null
     val log = remember { mutableStateListOf<LogLine>() }
     val logChannel = remember { Channel<LogLine>(Channel.UNLIMITED) }
 
@@ -105,19 +130,27 @@ fun App() = MaterialTheme(colorScheme = darkColorScheme()) {
         persist()
     }
 
-    fun run(action: suspend (Project, (LogLine) -> Unit) -> Boolean) {
+    fun run(which: RunAction, action: suspend (Project, (LogLine) -> Unit) -> Boolean) {
         val d = draft ?: return
         if (running) return
         saveDraft()
-        running = true
         log.clear()
-        scope.launch {
+        activeAction = which
+        runJob = scope.launch {
             try {
                 action(d) { line -> logChannel.trySend(line) }
+            } catch (c: CancellationException) {
+                logChannel.trySend(LogLine.Failure("Cancelled"))
+                throw c
             } finally {
-                running = false
+                activeAction = null
+                runJob = null
             }
         }
+    }
+
+    fun cancel() {
+        runJob?.cancel()
     }
 
     // Analyze dropped folders and add project configs (Firebase App ID from google-services.json).
@@ -244,7 +277,7 @@ fun App() = MaterialTheme(colorScheme = darkColorScheme()) {
                 } else {
                     ProjectDetail(
                         draft = d,
-                        running = running,
+                        activeAction = activeAction,
                         log = log,
                         onChange = { draft = it },
                         onSave = { saveDraft() },
@@ -254,10 +287,11 @@ fun App() = MaterialTheme(colorScheme = darkColorScheme()) {
                             draft = projects.firstOrNull()
                             selectedId = draft?.id
                         },
-                        onBuild = { run(Runner::build) },
-                        onBuildAndDistribute = { run(Runner::buildAndDistribute) },
-                        onBuildAndLaunch = { run(Runner::buildAndLaunch) },
-                        onDistributeExisting = { run(Runner::distributeExisting) },
+                        onBuild = { run(RunAction.BUILD, Runner::build) },
+                        onBuildAndDistribute = { run(RunAction.DISTRIBUTE, Runner::buildAndDistribute) },
+                        onBuildAndLaunch = { run(RunAction.LAUNCH, Runner::buildAndLaunch) },
+                        onDistributeExisting = { run(RunAction.DISTRIBUTE_EXISTING, Runner::distributeExisting) },
+                        onCancel = { cancel() },
                         onClearLog = { log.clear() },
                         onDetectFlavors = {
                             val fl = ProjectAnalyzer.flavorsForProject(File(d.path))
@@ -306,10 +340,11 @@ fun App() = MaterialTheme(colorScheme = darkColorScheme()) {
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun ProjectDetail(
     draft: Project,
-    running: Boolean,
+    activeAction: RunAction?,
     log: List<LogLine>,
     onChange: (Project) -> Unit,
     onSave: () -> Unit,
@@ -318,12 +353,32 @@ private fun ProjectDetail(
     onBuildAndDistribute: () -> Unit,
     onBuildAndLaunch: () -> Unit,
     onDistributeExisting: () -> Unit,
+    onCancel: () -> Unit,
     onClearLog: () -> Unit,
     onDetectFlavors: () -> Unit,
 ) {
+    val running = activeAction != null
+    // The form scrolls inside its own share of the window; the log pane keeps a guaranteed slice
+    // (draggable) so it stays visible no matter how small the window is.
+    BoxWithConstraints(Modifier.fillMaxSize()) {
+    val available = maxHeight
+    val minLog = 90.dp
+    val minForm = 120.dp
+    var requestedLog by remember { mutableStateOf(260.dp) }
+    val logHeight = requestedLog.coerceIn(minLog, maxOf(minLog, available - minForm))
+
     Column(Modifier.fillMaxSize()) {
+        ActionToolbar(
+            activeAction = activeAction,
+            onBuild = onBuild,
+            onBuildAndDistribute = onBuildAndDistribute,
+            onBuildAndLaunch = onBuildAndLaunch,
+            onDistributeExisting = onDistributeExisting,
+            onCancel = onCancel,
+        )
+        Spacer(Modifier.height(12.dp))
         Column(
-            Modifier.fillMaxWidth().verticalScroll(rememberScrollState()),
+            Modifier.fillMaxWidth().weight(1f).verticalScroll(rememberScrollState()),
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
             Field("Name", draft.name) { onChange(draft.copy(name = it)) }
@@ -350,40 +405,118 @@ private fun ProjectDetail(
                     Text("Delete")
                 }
             }
-
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Button(onClick = onBuild, enabled = !running) {
-                    Icon(Icons.Default.Build, contentDescription = null)
-                    Spacer(Modifier.width(4.dp)); Text("Build")
-                }
-                Button(onClick = onBuildAndDistribute, enabled = !running) {
-                    Icon(Icons.Default.PlayArrow, contentDescription = null)
-                    Spacer(Modifier.width(4.dp)); Text("Build & Distribute")
-                }
-                Button(onClick = onBuildAndLaunch, enabled = !running) {
-                    Icon(Icons.Default.PhoneAndroid, contentDescription = null)
-                    Spacer(Modifier.width(4.dp)); Text("Build & Launch")
-                }
-                OutlinedButton(onClick = onDistributeExisting, enabled = !running) {
-                    Icon(Icons.Default.CloudUpload, contentDescription = null)
-                    Spacer(Modifier.width(4.dp)); Text("Distribute last APK")
-                }
-                if (running) {
-                    CircularProgressIndicator(Modifier.padding(start = 4.dp).height(24.dp).width(24.dp))
-                }
-            }
         }
 
-        Spacer(Modifier.height(12.dp))
+        ResizeHandle { delta -> requestedLog = (requestedLog - delta).coerceAtLeast(minLog) }
+
+        val clipboard = LocalClipboardManager.current
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text("Output", style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
+            OutlinedButton(
+                onClick = { clipboard.setText(AnnotatedString(log.joinToString("\n") { it.text })) },
+                enabled = log.isNotEmpty(),
+            ) {
+                Icon(Icons.Default.ContentCopy, contentDescription = null)
+                Spacer(Modifier.width(4.dp)); Text("Copy")
+            }
+            Spacer(Modifier.width(8.dp))
             OutlinedButton(onClick = onClearLog, enabled = !running) {
                 Icon(Icons.Default.Clear, contentDescription = null)
                 Spacer(Modifier.width(4.dp)); Text("Clear")
             }
         }
         Spacer(Modifier.height(6.dp))
-        LogPane(log, Modifier.weight(1f).fillMaxWidth())
+        LogPane(log, Modifier.height(logHeight).fillMaxWidth())
+    }
+    }
+}
+
+/** Top toolbar holding the build/launch/publish actions. The active one becomes a Cancel button. */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun ActionToolbar(
+    activeAction: RunAction?,
+    onBuild: () -> Unit,
+    onBuildAndDistribute: () -> Unit,
+    onBuildAndLaunch: () -> Unit,
+    onDistributeExisting: () -> Unit,
+    onCancel: () -> Unit,
+) {
+    Surface(
+        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.4f),
+        shape = MaterialTheme.shapes.small,
+    ) {
+        FlowRow(
+            Modifier.fillMaxWidth().padding(8.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            ToolbarAction("Build", Icons.Default.Build, false, RunAction.BUILD, activeAction, onBuild, onCancel)
+            ToolbarAction("Build & Launch", Icons.Default.PhoneAndroid, false, RunAction.LAUNCH, activeAction, onBuildAndLaunch, onCancel)
+            ToolbarAction("Build & Distribute", Icons.Default.PlayArrow, false, RunAction.DISTRIBUTE, activeAction, onBuildAndDistribute, onCancel)
+            ToolbarAction("Distribute last APK", Icons.Default.CloudUpload, true, RunAction.DISTRIBUTE_EXISTING, activeAction, onDistributeExisting, onCancel)
+        }
+    }
+}
+
+/**
+ * One toolbar action. Idle: a normal (or [outlined]) button. While *this* action runs: a red
+ * Cancel button. While a *different* action runs: disabled.
+ */
+@Composable
+private fun ToolbarAction(
+    label: String,
+    icon: ImageVector,
+    outlined: Boolean,
+    thisAction: RunAction,
+    activeAction: RunAction?,
+    onRun: () -> Unit,
+    onCancel: () -> Unit,
+) {
+    when {
+        activeAction == thisAction -> Button(
+            onClick = onCancel,
+            colors = ButtonDefaults.buttonColors(
+                containerColor = MaterialTheme.colorScheme.error,
+                contentColor = MaterialTheme.colorScheme.onError,
+            ),
+        ) {
+            CircularProgressIndicator(
+                Modifier.height(16.dp).width(16.dp),
+                strokeWidth = 2.dp,
+                color = MaterialTheme.colorScheme.onError,
+            )
+            Spacer(Modifier.width(6.dp)); Text("Cancel")
+        }
+        outlined -> OutlinedButton(onClick = onRun, enabled = activeAction == null) {
+            Icon(icon, contentDescription = null)
+            Spacer(Modifier.width(4.dp)); Text(label)
+        }
+        else -> Button(onClick = onRun, enabled = activeAction == null) {
+            Icon(icon, contentDescription = null)
+            Spacer(Modifier.width(4.dp)); Text(label)
+        }
+    }
+}
+
+/** Thin grab bar that drags the log pane taller or shorter. [onDrag] receives the delta in dp. */
+@Composable
+private fun ResizeHandle(onDrag: (Dp) -> Unit) {
+    val density = LocalDensity.current
+    Box(
+        Modifier
+            .fillMaxWidth()
+            .height(14.dp)
+            .pointerHoverIcon(PointerIcon(java.awt.Cursor(java.awt.Cursor.N_RESIZE_CURSOR)))
+            .pointerInput(Unit) {
+                detectDragGestures { change, dragAmount ->
+                    change.consume()
+                    onDrag(with(density) { dragAmount.y.toDp() })
+                }
+            },
+        contentAlignment = Alignment.Center,
+    ) {
+        Divider(Modifier.fillMaxWidth().height(3.dp), color = MaterialTheme.colorScheme.surfaceVariant)
     }
 }
 
@@ -489,26 +622,39 @@ private fun Field(
 @Composable
 private fun LogPane(log: List<LogLine>, modifier: Modifier = Modifier) {
     val listState = rememberLazyListState()
+    // Follow the tail only while the user is already there — otherwise new lines would yank the
+    // view away mid-scroll or mid-selection.
     LaunchedEffect(log.size) {
-        if (log.isNotEmpty()) listState.scrollToItem(log.size - 1)
+        if (log.isEmpty()) return@LaunchedEffect
+        val lastVisible = listState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0
+        if (lastVisible >= log.size - 3) listState.scrollToItem(log.size - 1)
     }
     Surface(
         modifier = modifier,
         color = Color(0xFF12141A),
         shape = MaterialTheme.shapes.small,
     ) {
-        LazyColumn(
-            state = listState,
-            contentPadding = PaddingValues(10.dp),
-        ) {
-            items(log) { line ->
-                Text(
-                    text = line.text,
-                    color = colorFor(line),
-                    fontFamily = FontFamily.Monospace,
-                    fontSize = 12.sp,
-                )
+        Box(Modifier.fillMaxSize()) {
+            SelectionContainer {
+                LazyColumn(
+                    state = listState,
+                    modifier = Modifier.fillMaxSize(),
+                    contentPadding = PaddingValues(start = 10.dp, top = 10.dp, end = 22.dp, bottom = 10.dp),
+                ) {
+                    items(log) { line ->
+                        Text(
+                            text = line.text,
+                            color = colorFor(line),
+                            fontFamily = FontFamily.Monospace,
+                            fontSize = 12.sp,
+                        )
+                    }
+                }
             }
+            VerticalScrollbar(
+                adapter = rememberScrollbarAdapter(listState),
+                modifier = Modifier.align(Alignment.CenterEnd).fillMaxHeight().padding(2.dp),
+            )
         }
     }
 }

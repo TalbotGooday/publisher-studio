@@ -1,0 +1,131 @@
+package com.fivesky.fbpublisher.idea
+
+import com.fivesky.fbpublisher.build.LogLine
+import com.fivesky.fbpublisher.build.Runner
+import com.intellij.icons.AllIcons
+import com.intellij.openapi.actionSystem.ActionManager
+import com.intellij.openapi.actionSystem.ActionUpdateThread
+import com.intellij.openapi.actionSystem.AnAction
+import com.intellij.openapi.actionSystem.AnActionEvent
+import com.intellij.openapi.actionSystem.CommonDataKeys
+import com.intellij.openapi.actionSystem.DataContext
+import com.intellij.openapi.actionSystem.DefaultActionGroup
+import com.intellij.openapi.actionSystem.Separator
+import com.intellij.openapi.actionSystem.ex.ComboBoxAction
+import com.intellij.openapi.application.ApplicationManager
+import com.intellij.openapi.components.service
+import com.intellij.openapi.project.DumbAware
+import com.intellij.openapi.ui.SimpleToolWindowPanel
+import com.intellij.openapi.util.Disposer
+import com.intellij.openapi.wm.ToolWindow
+import com.intellij.openapi.wm.ToolWindowFactory
+import com.intellij.ui.content.ContentFactory
+import javax.swing.Icon
+import javax.swing.JComponent
+import com.fivesky.fbpublisher.model.Project as FbProject
+import com.intellij.openapi.project.Project as IdeProject
+
+/** Bottom tool window: a console plus the build/distribute/launch buttons. */
+class FbpubToolWindowFactory : ToolWindowFactory, DumbAware {
+
+    override fun createToolWindowContent(project: IdeProject, toolWindow: ToolWindow) {
+        val service = project.service<FbpubService>()
+        Disposer.register(toolWindow.disposable, service.console)
+
+        val actions = DefaultActionGroup(
+            RunAction("Build", "Run the Gradle assemble task", AllIcons.Actions.Compile, Runner::build),
+            RunAction("Distribute", "Build and upload the APK to Firebase App Distribution", AllIcons.Actions.Upload, Runner::buildAndDistribute),
+            RunAction("Run on Device", "Build, install and launch the APK via adb", AllIcons.Actions.Execute, Runner::buildAndLaunch),
+            StopAction(),
+            Separator(),
+            FlavorAction(),
+            BuildTypeAction(),
+            Separator(),
+            RescanAction(),
+        )
+        val toolbar = ActionManager.getInstance().createActionToolbar("FirebasePublisher", actions, true)
+
+        val panel = SimpleToolWindowPanel(true, true)
+        panel.setContent(service.console.component)
+        toolbar.targetComponent = panel
+        panel.toolbar = toolbar.component
+
+        service.log(LogLine.Info("Project: " + (service.stored()?.name ?: "not configured yet — the first run analyzes this folder")))
+        toolWindow.contentManager.addContent(ContentFactory.getInstance().createContent(panel, null, false))
+    }
+}
+
+private val AnActionEvent.service: FbpubService? get() = project?.service<FbpubService>()
+
+private class RunAction(
+    text: String,
+    description: String,
+    icon: Icon,
+    private val pipeline: suspend (FbProject, (LogLine) -> Unit) -> Boolean,
+) : AnAction(text, description, icon), DumbAware {
+    override fun getActionUpdateThread() = ActionUpdateThread.BGT
+    override fun update(e: AnActionEvent) {
+        e.presentation.isEnabled = e.service?.isRunning == false
+    }
+
+    override fun actionPerformed(e: AnActionEvent) {
+        e.service?.run(templateText.orEmpty(), pipeline)
+    }
+}
+
+private class StopAction : AnAction("Stop", "Cancel the running task", AllIcons.Actions.Suspend), DumbAware {
+    override fun getActionUpdateThread() = ActionUpdateThread.BGT
+    override fun update(e: AnActionEvent) {
+        e.presentation.isEnabled = e.service?.isRunning == true
+    }
+
+    override fun actionPerformed(e: AnActionEvent) = e.service?.stop() ?: Unit
+}
+
+private class RescanAction : AnAction("Rescan Flavors", "Re-read product flavors from the build file", AllIcons.Actions.Refresh), DumbAware {
+    override fun getActionUpdateThread() = ActionUpdateThread.BGT
+    override fun actionPerformed(e: AnActionEvent) {
+        val service = e.service ?: return
+        ApplicationManager.getApplication().executeOnPooledThread { service.rescanFlavors() }
+    }
+}
+
+/** Toolbar dropdown over a fixed list of values, writing the pick back into the service. */
+private abstract class ChoiceAction : ComboBoxAction(), DumbAware {
+    protected abstract fun values(service: FbpubService): List<String>
+    protected abstract fun current(service: FbpubService): String
+    protected abstract fun select(service: FbpubService, value: String)
+    protected open fun label(value: String): String = value
+
+    override fun getActionUpdateThread() = ActionUpdateThread.BGT
+
+    override fun update(e: AnActionEvent) {
+        e.presentation.text = e.service?.let { label(current(it)) } ?: label("")
+        e.presentation.isEnabled = e.service?.isRunning == false
+    }
+
+    override fun createPopupActionGroup(button: JComponent, dataContext: DataContext): DefaultActionGroup {
+        val service = CommonDataKeys.PROJECT.getData(dataContext)?.service<FbpubService>()
+            ?: return DefaultActionGroup()
+        return DefaultActionGroup(
+            values(service).map { value ->
+                object : AnAction(label(value)), DumbAware {
+                    override fun actionPerformed(e: AnActionEvent) = select(service, value)
+                }
+            },
+        )
+    }
+}
+
+private class FlavorAction : ChoiceAction() {
+    override fun values(service: FbpubService) = listOf("") + (service.stored()?.flavors ?: emptyList())
+    override fun current(service: FbpubService) = service.flavor
+    override fun select(service: FbpubService, value: String) { service.flavor = value }
+    override fun label(value: String) = value.ifBlank { "no flavor" }
+}
+
+private class BuildTypeAction : ChoiceAction() {
+    override fun values(service: FbpubService) = listOf("Debug", "Release")
+    override fun current(service: FbpubService) = service.effectiveBuildType()
+    override fun select(service: FbpubService, value: String) { service.buildType = value }
+}
