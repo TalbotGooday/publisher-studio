@@ -92,7 +92,10 @@ ln -sf "$PWD/completions/fbpub.bash" ~/.local/share/bash-completion/completions/
 ## Плагін для Android Studio
 
 Той самий рушій (`:core`) як плагін IDE: tool window «Firebase Publisher» знизу — консоль
-і кнопки Build / Distribute / Run on Device, плюс пікери flavor і build type.
+і кнопки Build / Distribute / Run on Device, плюс пікери проєкту, flavor і build type.
+
+Пікер проєкту показує **всі** записи з `projects.json`, тому можна зібрати чи залити інший
+проєкт, не відкриваючи його в IDE. За замовчуванням вибрано той, що відкритий у цьому вікні.
 
 ```bash
 ./gradlew :plugin:buildPlugin      # → plugin/build/distributions/plugin-1.0.0.zip

@@ -38,6 +38,7 @@ class FbpubToolWindowFactory : ToolWindowFactory, DumbAware {
             RunAction("Run on Device", "Build, install and launch the APK via adb", AllIcons.Actions.Execute, Runner::buildAndLaunch),
             StopAction(),
             Separator(),
+            ProjectAction(),
             FlavorAction(),
             BuildTypeAction(),
             Separator(),
@@ -50,7 +51,12 @@ class FbpubToolWindowFactory : ToolWindowFactory, DumbAware {
         toolbar.targetComponent = panel
         panel.toolbar = toolbar.component
 
-        service.log(LogLine.Info("Project: " + (service.stored()?.name ?: "not configured yet — the first run analyzes this folder")))
+        service.log(
+            LogLine.Info(
+                "Project: " + (service.current()?.name
+                    ?: "not configured yet — the first run analyzes this folder"),
+            ),
+        )
         toolWindow.contentManager.addContent(ContentFactory.getInstance().createContent(panel, null, false))
     }
 }
@@ -90,26 +96,29 @@ private class RescanAction : AnAction("Rescan Flavors", "Re-read product flavors
     }
 }
 
-/** Toolbar dropdown over a fixed list of values, writing the pick back into the service. */
+/** Toolbar dropdown over a list of `value to label` items, writing the pick back into the service. */
 private abstract class ChoiceAction : ComboBoxAction(), DumbAware {
-    protected abstract fun values(service: FbpubService): List<String>
+    protected abstract fun items(service: FbpubService): List<Pair<String, String>>
     protected abstract fun current(service: FbpubService): String
     protected abstract fun select(service: FbpubService, value: String)
-    protected open fun label(value: String): String = value
 
     override fun getActionUpdateThread() = ActionUpdateThread.BGT
 
     override fun update(e: AnActionEvent) {
-        e.presentation.text = e.service?.let { label(current(it)) } ?: label("")
-        e.presentation.isEnabled = e.service?.isRunning == false
+        val service = e.service
+        e.presentation.text = service?.let { s ->
+            val value = current(s)
+            items(s).firstOrNull { it.first == value }?.second ?: value
+        }.orEmpty()
+        e.presentation.isEnabled = service?.isRunning == false
     }
 
     override fun createPopupActionGroup(button: JComponent, dataContext: DataContext): DefaultActionGroup {
         val service = CommonDataKeys.PROJECT.getData(dataContext)?.service<FbpubService>()
             ?: return DefaultActionGroup()
         return DefaultActionGroup(
-            values(service).map { value ->
-                object : AnAction(label(value)), DumbAware {
+            items(service).map { (value, label) ->
+                object : AnAction(label), DumbAware {
                     override fun actionPerformed(e: AnActionEvent) = select(service, value)
                 }
             },
@@ -117,15 +126,29 @@ private abstract class ChoiceAction : ComboBoxAction(), DumbAware {
     }
 }
 
+/** Every configured project, so another one can be built without reopening it in the IDE. */
+private class ProjectAction : ChoiceAction() {
+    override fun items(service: FbpubService) = service.projects().map { it.id to it.name }
+    override fun current(service: FbpubService) = service.current()?.id.orEmpty()
+    override fun select(service: FbpubService, value: String) = service.select(value)
+
+    override fun update(e: AnActionEvent) {
+        super.update(e)
+        e.presentation.text = e.presentation.text.ifBlank { "no project" }
+        e.presentation.description = e.service?.current()?.path
+    }
+}
+
 private class FlavorAction : ChoiceAction() {
-    override fun values(service: FbpubService) = listOf("") + (service.stored()?.flavors ?: emptyList())
+    override fun items(service: FbpubService) =
+        listOf("" to "no flavor") + (service.current()?.flavors ?: emptyList()).map { it to it }
+
     override fun current(service: FbpubService) = service.flavor
     override fun select(service: FbpubService, value: String) { service.flavor = value }
-    override fun label(value: String) = value.ifBlank { "no flavor" }
 }
 
 private class BuildTypeAction : ChoiceAction() {
-    override fun values(service: FbpubService) = listOf("Debug", "Release")
+    override fun items(service: FbpubService) = listOf("Debug" to "Debug", "Release" to "Release")
     override fun current(service: FbpubService) = service.effectiveBuildType()
     override fun select(service: FbpubService, value: String) { service.buildType = value }
 }

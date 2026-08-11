@@ -35,18 +35,35 @@ class FbpubService(private val ide: IdeProject, private val scope: CoroutineScop
     var buildType: String = ""
 
     private var job: Job? = null
+    private var selectedId: String? = null
 
     val isRunning: Boolean get() = job?.isActive == true
 
-    /** Stored config for the open IDE project, matched by path. No scanning — safe on the EDT. */
-    fun stored(): FbProject? {
+    /** Every configured project — the same list the CLI and the desktop app show. */
+    fun projects(): List<FbProject> = Store.load()
+
+    /**
+     * The project the buttons act on: the one explicitly picked in the toolbar, otherwise the one
+     * whose path matches the folder open in this IDE window. No scanning — safe on the EDT.
+     */
+    fun current(): FbProject? {
+        val all = projects()
+        selectedId?.let { id -> all.firstOrNull { it.id == id }?.let { return it } }
         val base = ide.basePath?.let { File(it).absoluteFile } ?: return null
-        return Store.load().firstOrNull { File(it.path).absoluteFile == base }
+        return all.firstOrNull { File(it.path).absoluteFile == base }
     }
 
-    /** Like [stored], but analyzes the folder and saves it on first use. May touch the disk. */
+    /** Switch to another configured project; its variant differs, so drop the current overrides. */
+    fun select(id: String) {
+        selectedId = id
+        flavor = ""
+        buildType = ""
+        log(LogLine.Info("Project: ${current()?.name ?: id}"))
+    }
+
+    /** Like [current], but analyzes the open folder and saves it on first use. May touch the disk. */
     private fun configure(): FbProject? {
-        stored()?.let { return it }
+        current()?.let { return it }
         val base = ide.basePath ?: return null
         val result = ProjectAnalyzer.analyze(File(base))
         result.messages.forEach { log(LogLine.Info(it)) }
@@ -57,7 +74,7 @@ class FbpubService(private val ide: IdeProject, private val scope: CoroutineScop
     }
 
     /** Build type shown in the toolbar when the user has not overridden it. */
-    fun effectiveBuildType(): String = buildType.ifBlank { stored()?.currentBuildType ?: "Release" }
+    fun effectiveBuildType(): String = buildType.ifBlank { current()?.currentBuildType ?: "Release" }
 
     /**
      * Run one Runner pipeline in the background, streaming its output into the console.
