@@ -14,18 +14,21 @@ import com.intellij.openapi.actionSystem.Separator
 import com.intellij.openapi.actionSystem.ex.ComboBoxAction
 import com.intellij.openapi.application.ApplicationManager
 import com.intellij.openapi.components.service
+import com.intellij.openapi.fileChooser.FileChooser
+import com.intellij.openapi.fileChooser.FileChooserDescriptorFactory
 import com.intellij.openapi.project.DumbAware
 import com.intellij.openapi.ui.SimpleToolWindowPanel
 import com.intellij.openapi.util.Disposer
 import com.intellij.openapi.wm.ToolWindow
 import com.intellij.openapi.wm.ToolWindowFactory
 import com.intellij.ui.content.ContentFactory
+import java.io.File
 import javax.swing.Icon
 import javax.swing.JComponent
 import com.fivesky.fbpublisher.model.Project as FbProject
 import com.intellij.openapi.project.Project as IdeProject
 
-/** Bottom tool window: a console plus the build/distribute/launch buttons. */
+/** Tool window: a console plus the distribute/run buttons — they act on the selected project, not the open one. */
 class FbpubToolWindowFactory : ToolWindowFactory, DumbAware {
 
     override fun createToolWindowContent(project: IdeProject, toolWindow: ToolWindow) {
@@ -33,7 +36,6 @@ class FbpubToolWindowFactory : ToolWindowFactory, DumbAware {
         Disposer.register(toolWindow.disposable, service.console)
 
         val actions = DefaultActionGroup(
-            RunAction("Build", "Run the Gradle assemble task", AllIcons.Actions.Compile, Runner::build),
             RunAction("Distribute", "Build and upload the APK to Firebase App Distribution", AllIcons.Actions.Upload, Runner::buildAndDistribute),
             RunAction("Run on Device", "Build, install and launch the APK via adb", AllIcons.Actions.Execute, Runner::buildAndLaunch),
             StopAction(),
@@ -42,6 +44,7 @@ class FbpubToolWindowFactory : ToolWindowFactory, DumbAware {
             FlavorAction(),
             BuildTypeAction(),
             Separator(),
+            AddAction(),
             RescanAction(),
         )
         val toolbar = ActionManager.getInstance().createActionToolbar("FirebasePublisher", actions, true)
@@ -86,6 +89,20 @@ private class StopAction : AnAction("Stop", "Cancel the running task", AllIcons.
     }
 
     override fun actionPerformed(e: AnActionEvent) = e.service?.stop() ?: Unit
+}
+
+/** Pick a folder and run it through the same analysis the CLI's `fbpub add` uses. */
+private class AddAction : AnAction("Add Project", "Pick a project folder and add it", AllIcons.General.Add), DumbAware {
+    override fun actionPerformed(e: AnActionEvent) {
+        val ide = e.project ?: return
+        val dir = FileChooser.chooseFile(
+            FileChooserDescriptorFactory.createSingleFolderDescriptor().withTitle("Select Android Project Folder"),
+            ide,
+            null,
+        ) ?: return
+        val service = ide.service<FbpubService>()
+        ApplicationManager.getApplication().executeOnPooledThread { service.addProject(File(dir.path)) }
+    }
 }
 
 private class RescanAction : AnAction("Rescan Flavors", "Re-read product flavors from the build file", AllIcons.Actions.Refresh), DumbAware {

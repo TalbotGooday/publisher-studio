@@ -110,6 +110,27 @@ class FbpubService(private val ide: IdeProject, private val scope: CoroutineScop
         log(LogLine.Info("Cancelled"))
     }
 
+    /**
+     * Analyze [dir] and store whatever Android/Firebase projects it holds, then select the first
+     * one. Same dedupe rule as `fbpub add`: a path + App ID pair is only stored once. Touches the
+     * disk — call off the EDT.
+     */
+    fun addProject(dir: File) {
+        val result = ProjectAnalyzer.analyze(dir)
+        result.messages.forEach { log(LogLine.Info(it)) }
+        val stored = Store.load()
+        val fresh = result.projects.filterNot { new ->
+            stored.any { it.path == new.path && it.firebaseAppId == new.firebaseAppId }
+        }
+        if (fresh.isEmpty()) {
+            log(LogLine.Failure("Nothing added — ${dir.name} is already configured or holds no Android app"))
+            return
+        }
+        Store.save(stored + fresh)
+        log(LogLine.Success("Added ${fresh.joinToString { it.name }} to ${Store.dir}/projects.json"))
+        select(fresh.first().id)
+    }
+
     /** Re-read product flavors from the build file and store them (they change over a project's life). */
     fun rescanFlavors() {
         val config = configure() ?: return
