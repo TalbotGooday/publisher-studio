@@ -27,37 +27,36 @@ object ProjectAnalyzer {
         val messages = mutableListOf<String>()
         val name = folder.name
 
-        val gs = findGoogleServices(folder)
-        if (gs == null) {
+        val gsFiles = findAllGoogleServices(folder)
+        if (gsFiles.isEmpty()) {
             messages += "• $name: no google-services.json found — added with empty Firebase App ID"
             return Result(listOf(Project(name = name, path = folder.absolutePath)), messages)
         }
-        messages += "• $name: using ${gs.relativeTo(folder).path}"
+        messages += "• $name: using " + gsFiles.joinToString { it.relativeTo(folder).path }
 
-        val clients = parseClients(gs)
+        val clients = gsFiles.flatMap(::parseClients).distinctBy { it.appId }
         if (clients.isEmpty()) {
             messages += "  no Android apps in google-services.json — added with empty App ID"
             return Result(listOf(Project(name = name, path = folder.absolutePath)), messages)
         }
 
-        val flavors = detectFlavors(gs.parentFile)
+        val flavors = flavorsOf(gsFiles)
         if (flavors.isNotEmpty()) messages += "  flavors: " + flavors.joinToString {
             it.name + (if (it.appId != null) " (${it.appId})" else "")
         }
 
-        val projects = clients.mapIndexed { i, c ->
-            val label = if (clients.size == 1) name else "$name (${c.packageName ?: "app${i + 1}"})"
-            Project(
-                name = label,
-                path = folder.absolutePath,
-                firebaseAppId = c.appId,
-                flavors = flavors.map { it.name },
-                flavorAppIds = flavors.mapNotNull { f -> f.appId?.let { f.name to it } }.toMap(),
-                flavorGroups = flavors.mapNotNull { f -> f.groups?.let { f.name to it } }.toMap(),
-            )
-        }
-        messages += "  detected ${clients.size} Firebase app(s): " + clients.joinToString { it.appId }
-        return Result(projects, messages)
+        // One project per folder; the Firebase apps become a picker inside it.
+        val project = Project(
+            name = name,
+            path = folder.absolutePath,
+            firebaseAppId = clients.first().appId,
+            firebaseApps = clients.mapIndexed { i, c -> (c.packageName ?: "app${i + 1}") to c.appId }.toMap(),
+            flavors = flavors.map { it.name },
+            flavorAppIds = flavors.mapNotNull { f -> f.appId?.let { f.name to it } }.toMap(),
+            flavorGroups = flavors.mapNotNull { f -> f.groups?.let { f.name to it } }.toMap(),
+        )
+        messages += "  detected ${clients.size} Firebase app(s): " + clients.joinToString { it.packageName ?: it.appId }
+        return Result(listOf(project), messages)
     }
 
     /** One product flavor plus any per-flavor Firebase App Distribution config. */
@@ -65,13 +64,35 @@ object ProjectAnalyzer {
         override fun toString() = name
     }
 
+    /**
+     * Re-read flavors and Firebase apps for a stored project, keeping its name and other settings.
+     * The selected App ID survives when it is still one of the apps (or there are none to pick from).
+     */
+    fun refresh(p: Project): Project {
+        val root = File(p.path)
+        val fl = flavorsForProject(root)
+        val apps = findAllGoogleServices(root).flatMap(::parseClients).distinctBy { it.appId }
+            .mapIndexed { i, c -> (c.packageName ?: "app${i + 1}") to c.appId }.toMap()
+        return p.copy(
+            flavors = fl.map { it.name },
+            flavorAppIds = fl.mapNotNull { f -> f.appId?.let { f.name to it } }.toMap(),
+            flavorGroups = fl.mapNotNull { f -> f.groups?.let { f.name to it } }.toMap(),
+            firebaseApps = apps,
+            firebaseAppId = p.firebaseAppId.takeIf { it.isNotBlank() && (apps.isEmpty() || it in apps.values) }
+                ?: apps.values.firstOrNull().orEmpty(),
+        )
+    }
+
     /** Public entry to (re)detect flavors for an existing project path. */
     fun flavorsForProject(projectRoot: File): List<FlavorInfo> {
-        val moduleDir = findGoogleServices(projectRoot)?.parentFile
-            ?: File(projectRoot, "app").takeIf { it.isDirectory }
-            ?: projectRoot
-        return detectFlavors(moduleDir)
+        val gsFiles = findAllGoogleServices(projectRoot)
+        if (gsFiles.isNotEmpty()) return flavorsOf(gsFiles)
+        return detectFlavors(File(projectRoot, "app").takeIf { it.isDirectory } ?: projectRoot)
     }
+
+    /** Union of flavors across every module holding a google-services.json (e.g. us/app + eu/app). */
+    private fun flavorsOf(gsFiles: List<File>): List<FlavorInfo> =
+        gsFiles.flatMap { detectFlavors(it.parentFile) }.distinctBy { it.name }
 
     /** Parse `android { productFlavors { ... } }` from the module's build.gradle[.kts]. */
     private fun detectFlavors(moduleDir: File): List<FlavorInfo> {
@@ -180,13 +201,15 @@ object ProjectAnalyzer {
 
     private data class Client(val appId: String, val packageName: String?)
 
-    /** Prefer app/google-services.json, else the first one found within a shallow walk. */
-    private fun findGoogleServices(root: File): File? {
-        File(root, "app/google-services.json").takeIf { it.isFile }?.let { return it }
+    /** Every google-services.json within a shallow walk, app/ first. */
+    private fun findAllGoogleServices(root: File): List<File> {
+        val preferred = File(root, "app/google-services.json")
         return root.walkTopDown()
             .maxDepth(5)
             .onEnter { it == root || it.name !in skipDirs }
-            .firstOrNull { it.isFile && it.name == "google-services.json" }
+            .filter { it.isFile && it.name == "google-services.json" }
+            .sortedWith(compareBy({ it != preferred }, { it.path }))
+            .toList()
     }
 
     private fun parseClients(file: File): List<Client> = runCatching {

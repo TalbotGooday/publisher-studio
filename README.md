@@ -15,6 +15,11 @@
   кожного flavor'а витягує його `firebaseAppDistribution { appId = …; groups = … }`, тож вибір
   flavor'а одразу підставляє **правильний App ID** (і groups, якщо поле порожнє). Кнопка **Re-scan**
   оновлює список.
+- **Вибір груп тестерів зі списку**: групи живуть у Firebase console, тому застосунок тягне їх
+  звідти через `firebase appdistribution:groups:list` (номер проєкту береться з App ID) і показує
+  чіпами з кількістю тестерів — клік вмикає/вимикає групу. Список оновлюється автоматично при
+  виборі проєкту (і кешується на App ID), кнопка **Refresh** перечитує його примусово. Поле з
+  комами лишилось для ручного вводу.
 - **Вибір типу білда**: випадайка **Release / Debug** — таск компонується як
   `assemble<Flavor><BuildType>` (напр. `assembleBeekeeperDebug`). Debug-білд теж вантажиться у Firebase.
 - Список Android-проєктів із персистентним збереженням (`~/.firebase-publisher/projects.json`).
@@ -59,10 +64,16 @@
 ./fbpub build calendar --type release                     # тільки білд
 ./fbpub add /path/to/project                              # аналіз google-services.json → додати
 ./fbpub flavors calendar                                  # пересканувати flavor'и
+./fbpub app calendar                                      # Firebase-додатки (applicationId) проєкту, * = вибраний
+./fbpub app calendar com.example.dev                      # вибрати applicationId для заливки
+./fbpub rename calendar "Calendar EU"                      # кастомне ім'я проєкту
+./fbpub groups calendar                                   # групи тестерів із Firebase (* = вибрані)
+./fbpub groups calendar --set qa,beta                     # зберегти вибір груп у проєкт
 ./fbpub gui                                               # десктопний застосунок
 ```
 
 - `--flavor` компонує таск `assemble<Flavor><Type>` **і** підставляє App ID цього flavor'а.
+- `--app <package>` разово вибирає Firebase-додаток (applicationId), має пріоритет над App ID flavor'а.
 - `--type debug|release` (типово — з таска проєкту). `--no-build` бере останній зібраний APK без
   ребілда (для `distribute` і `launch`).
 - `launch` (аліас `run`) = `Build & Launch` з GUI: потребує `adb`/`aapt` і девайса в `adb devices`.
@@ -92,7 +103,9 @@ ln -sf "$PWD/completions/fbpub.bash" ~/.local/share/bash-completion/completions/
 ## Плагін для Android Studio
 
 Той самий рушій (`:core`) як плагін IDE: tool window «Firebase Publisher» знизу — консоль
-і кнопки Build / Distribute / Run on Device, плюс пікери проєкту, flavor і build type.
+і кнопки Build / Distribute / Run on Device, плюс пікери проєкту, flavor, build type і **груп
+тестерів** (мультивибір: список тягнеться з Firebase при відкритті вікна та при зміні проєкту,
+пункт **Reload from Firebase** перечитує).
 
 Пікер проєкту показує **всі** записи з `projects.json`, тому можна зібрати чи залити інший
 проєкт, не відкриваючи його в IDE. За замовчуванням вибрано той, що відкритий у цьому вікні.
@@ -127,7 +140,7 @@ Ladybug і новіших (перевірено verifier'ом на AI-261 / Stud
 | Gradle task | `assembleRelease` або `assembleFreeRelease` | Кастомний таск/флейвор |
 | APK name filter | `free-release` | Опційно, якщо таск дає кілька APK |
 | Firebase App ID | `1:1234567890:android:abcdef` | З Firebase console |
-| Tester groups | `qa,beta` | Через кому |
+| Tester groups | `qa,beta` | Чіпи зі списку Firebase або через кому |
 | Testers emails | `a@x.com,b@x.com` | Через кому |
 | Release notes | `New build` | Опційно |
 

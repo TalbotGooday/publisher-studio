@@ -27,6 +27,16 @@ class VariantsTest {
     }
 
     @Test
+    fun appPickerSwitchesAppIdAndBeatsFlavor() {
+        val q = p.copy(firebaseApps = mapOf("com.x" to "x-id", "com.y" to "y-id"))
+        assertEquals("y-id", q.withVariant(app = "com.y").firebaseAppId)
+        assertEquals("y-id", q.withVariant(flavor = "paid", app = "com.y").firebaseAppId)
+        assertEquals("raw-id", q.withVariant(app = "raw-id").firebaseAppId)
+        assertEquals("com.x", q.copy(firebaseAppId = "x-id").currentApp)
+        assertEquals("", q.currentApp)
+    }
+
+    @Test
     fun flavorPullsItsAppIdAndGroups() {
         val paid = p.withVariant(flavor = "paid")
         assertEquals("paid-id", paid.firebaseAppId)

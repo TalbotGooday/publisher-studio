@@ -39,6 +39,8 @@ import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.PhoneAndroid
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -81,10 +83,13 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.fivesky.fbpublisher.analyze.ProjectAnalyzer
+import com.fivesky.fbpublisher.build.Groups
 import com.fivesky.fbpublisher.build.LogLine
 import com.fivesky.fbpublisher.build.Runner
 import com.fivesky.fbpublisher.model.Project
+import com.fivesky.fbpublisher.model.currentApp
 import com.fivesky.fbpublisher.model.Store
+import com.fivesky.fbpublisher.build.TesterGroup
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.channels.Channel
@@ -162,7 +167,7 @@ fun App() = MaterialTheme(colorScheme = darkColorScheme()) {
             val result = ProjectAnalyzer.analyze(f)
             result.messages.forEach { logChannel.trySend(LogLine.Out(it)) }
             for (p in result.projects) {
-                val dupe = projects.any { it.path == p.path && it.firebaseAppId == p.firebaseAppId }
+                val dupe = projects.any { it.path == p.path }
                 if (dupe) {
                     logChannel.trySend(LogLine.Info("  already in list: ${p.name}"))
                 } else {
@@ -294,13 +299,13 @@ fun App() = MaterialTheme(colorScheme = darkColorScheme()) {
                         onCancel = { cancel() },
                         onClearLog = { log.clear() },
                         onDetectFlavors = {
-                            val fl = ProjectAnalyzer.flavorsForProject(File(d.path))
-                            draft = d.copy(
-                                flavors = fl.map { it.name },
-                                flavorAppIds = fl.mapNotNull { f -> f.appId?.let { f.name to it } }.toMap(),
-                                flavorGroups = fl.mapNotNull { f -> f.groups?.let { f.name to it } }.toMap(),
-                            )
+                            val fresh = ProjectAnalyzer.refresh(d)
+                            draft = fresh
                             saveDraft()
+                            val fl = ProjectAnalyzer.flavorsForProject(File(d.path))
+                            if (fresh.firebaseApps.isNotEmpty()) {
+                                logChannel.trySend(LogLine.Info("Firebase apps: " + fresh.firebaseApps.keys.joinToString()))
+                            }
                             logChannel.trySend(
                                 if (fl.isEmpty()) LogLine.Info("No product flavors found in ${d.path}")
                                 else LogLine.Success(
@@ -392,8 +397,9 @@ private fun ProjectDetail(
             )
             Field("APK name filter (optional)", draft.apkFilter) { onChange(draft.copy(apkFilter = it)) }
             Divider(Modifier.padding(vertical = 4.dp))
+            AppPicker(draft, enabled = !running, onChange = onChange)
             Field("Firebase App ID (1:…:android:…)", draft.firebaseAppId) { onChange(draft.copy(firebaseAppId = it)) }
-            Field("Tester groups (comma-separated)", draft.firebaseGroups) { onChange(draft.copy(firebaseGroups = it)) }
+            GroupsPicker(draft, enabled = !running, onChange = onChange)
             Field("Testers emails (comma-separated)", draft.firebaseTesters) { onChange(draft.copy(firebaseTesters = it)) }
             Field("Release notes", draft.releaseNotes, singleLine = false) { onChange(draft.copy(releaseNotes = it)) }
 
@@ -585,6 +591,23 @@ private fun BuildPicker(
     }
 }
 
+/** Which Firebase app (applicationId) of this project the upload targets. */
+@Composable
+private fun AppPicker(project: Project, enabled: Boolean, onChange: (Project) -> Unit) {
+    if (project.firebaseApps.isEmpty()) return
+    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Text("Application ID:", color = MaterialTheme.colorScheme.onSurfaceVariant)
+        DropdownField(project.currentApp.ifBlank { "custom" }, enabled = enabled) { dismiss ->
+            project.firebaseApps.forEach { (pkg, id) ->
+                DropdownMenuItem(
+                    text = { Text("$pkg   ·   $id") },
+                    onClick = { onChange(project.copy(firebaseAppId = id)); dismiss() },
+                )
+            }
+        }
+    }
+}
+
 @Composable
 private fun DropdownField(
     label: String,
@@ -600,6 +623,71 @@ private fun DropdownField(
         DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
             items { expanded = false }
         }
+    }
+}
+
+/** Groups fetched per App ID, so switching back and forth doesn't re-run the CLI every time. */
+private val groupCache = mutableMapOf<String, List<TesterGroup>>()
+
+/**
+ * Tester groups: chips fetched from Firebase (the console is the only place they change), plus the
+ * raw comma-separated field for groups the CLI can't list yet. Loads once per App ID; the refresh
+ * button re-reads it.
+ */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun GroupsPicker(project: Project, enabled: Boolean, onChange: (Project) -> Unit) {
+    val scope = rememberCoroutineScope()
+    val appId = project.firebaseAppId
+    var available by remember(appId) { mutableStateOf(groupCache[appId]) }
+    var status by remember(appId) { mutableStateOf("") }
+    var loading by remember(appId) { mutableStateOf(false) }
+
+    fun load() {
+        if (appId.isBlank() || loading) return
+        loading = true
+        status = "loading…"
+        scope.launch {
+            Groups.list(appId)
+                .onSuccess { groupCache[appId] = it; available = it; status = if (it.isEmpty()) "no groups in this Firebase project" else "" }
+                .onFailure { status = it.message ?: "couldn't load groups" }
+            loading = false
+        }
+    }
+
+    LaunchedEffect(appId) { if (available == null) load() }
+
+    val selected = Groups.parse(project.firebaseGroups)
+    // Manually typed groups that the fetch didn't return still get a chip, so nothing looks lost.
+    val chips = (available.orEmpty().map { it.alias } + selected).distinct()
+
+    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text("Tester groups", color = MaterialTheme.colorScheme.onSurfaceVariant)
+            OutlinedButton(onClick = { load() }, enabled = enabled && !loading && appId.isNotBlank()) {
+                Icon(Icons.Default.Refresh, contentDescription = null)
+                Spacer(Modifier.width(4.dp))
+                Text("Refresh")
+            }
+            if (status.isNotEmpty()) {
+                Text(status, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+        }
+        if (chips.isNotEmpty()) {
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                chips.forEach { alias ->
+                    val count = available.orEmpty().firstOrNull { it.alias == alias }?.testerCount
+                    FilterChip(
+                        selected = alias in selected,
+                        enabled = enabled,
+                        onClick = { onChange(project.copy(firebaseGroups = Groups.toggle(project.firebaseGroups, alias))) },
+                        label = { Text(if (count != null) "$alias ($count)" else alias) },
+                        colors = FilterChipDefaults.filterChipColors(),
+                    )
+                }
+            }
+        }
+        Field("Tester groups (comma-separated)", project.firebaseGroups) { onChange(project.copy(firebaseGroups = it)) }
     }
 }
 

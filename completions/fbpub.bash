@@ -11,12 +11,12 @@ _fbpub_names() {
         | sed -E 's/.*:[[:space:]]*"([^"]*)"/\1/'
 }
 
-# Space-separated flavors of a given project (via python3 if available).
+# Flavors, one per line (or, with 2nd arg "apps", Firebase app packages) of a project (via python3).
 _fbpub_flavors_for() {
-    local proj="$1"
+    local proj="$1" what="${2:-flavors}"
     [ -n "$proj" ] && [ -f "$_fbpub_json" ] || return 0
     command -v python3 >/dev/null 2>&1 || return 0
-    python3 - "$proj" <<'PY' 2>/dev/null
+    python3 - "$proj" "$what" <<'PY' 2>/dev/null
 import json, os, sys
 try:
     data = json.load(open(os.path.expanduser("~/.firebase-publisher/projects.json")))
@@ -24,7 +24,7 @@ except Exception:
     sys.exit()
 for p in data:
     if p.get("name") == sys.argv[1]:
-        print(" ".join(p.get("flavors", [])))
+        print("\n".join(p.get("flavors", []) if sys.argv[2] == "flavors" else p.get("firebaseApps", {})))
         break
 PY
 }
@@ -35,7 +35,7 @@ _fbpub_positionals() {
     while [ "$i" -lt "$COMP_CWORD" ]; do
         w="${COMP_WORDS[$i]}"
         case "$w" in
-            --flavor|--type|--groups|--notes) i=$((i + 2)); continue ;;
+            --flavor|--type|--groups|--notes|--set|--app) i=$((i + 2)); continue ;;
             --*) i=$((i + 1)); continue ;;
         esac
         printf '%s\n' "$w"
@@ -52,7 +52,7 @@ _fbpub() {
 
     # subcommand itself
     if [ "$COMP_CWORD" -eq 1 ]; then
-        COMPREPLY=( $(compgen -W "gui list info add flavors build distribute dist launch run help" -- "$cur") )
+        COMPREPLY=( $(compgen -W "gui list info add flavors app rename groups build distribute dist launch run help" -- "$cur") )
         return
     fi
 
@@ -64,7 +64,11 @@ _fbpub() {
             local proj IFS=$'\n'
             proj="$(_fbpub_positionals | head -n1)"
             COMPREPLY=( $(compgen -W "$(_fbpub_flavors_for "$proj")" -- "$cur") ); return ;;
-        --groups|--notes)
+        --app)
+            local proj IFS=$'\n'
+            proj="$(_fbpub_positionals | head -n1)"
+            COMPREPLY=( $(compgen -W "$(_fbpub_flavors_for "$proj" apps)" -- "$cur") ); return ;;
+        --groups|--notes|--set)
             return ;;  # free text — nothing to suggest
     esac
 
@@ -73,7 +77,19 @@ _fbpub() {
             COMPREPLY=( $(compgen -d -- "$cur") )
             compopt -o filenames 2>/dev/null
             return ;;
-        info|flavors|build|distribute|dist|launch|run)
+        app)
+            local IFS=$'\n' n
+            n="$(_fbpub_positionals | wc -l)"
+            if [ "$n" -eq 0 ]; then COMPREPLY=( $(compgen -W "$(_fbpub_names)" -- "$cur") )
+            elif [ "$n" -eq 1 ]; then
+                COMPREPLY=( $(compgen -W "$(_fbpub_flavors_for "$(_fbpub_positionals | head -n1)" apps)" -- "$cur") )
+            fi
+            return ;;
+        rename)
+            local IFS=$'\n'
+            [ -z "$(_fbpub_positionals)" ] && COMPREPLY=( $(compgen -W "$(_fbpub_names)" -- "$cur") )
+            return ;;
+        info|flavors|groups|build|distribute|dist|launch|run)
             local have IFS=$'\n'
             have="$(_fbpub_positionals | head -n1)"
             if [ -z "$have" ] && [[ "$cur" != --* ]]; then
@@ -81,7 +97,8 @@ _fbpub() {
             else
                 local flags="--flavor --type"
                 case "$cmd" in
-                    distribute|dist) flags="$flags --groups --notes --no-build" ;;
+                    distribute|dist) flags="$flags --app --groups --notes --no-build" ;;
+                    groups) flags="--set" ;;
                     launch|run) flags="$flags --no-build" ;;
                 esac
                 COMPREPLY=( $(compgen -W "$flags" -- "$cur") )

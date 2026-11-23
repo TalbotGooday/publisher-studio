@@ -28,10 +28,20 @@ object Runner {
         val candidates = listOf(
             File(System.getProperty("user.home"), ".npm-global/bin/firebase"),
             File("/usr/local/bin/firebase"),
+            File("/opt/homebrew/bin/firebase"), // macOS: GUI apps don't get Homebrew's PATH
             File("/usr/bin/firebase"),
         )
         return candidates.firstOrNull { it.canExecute() }?.absolutePath ?: "firebase"
     }
+
+    /** `firebase --version`, or null when the CLI is missing or can't run (e.g. Node too old). */
+    fun firebaseVersion(): String? = runCatching {
+        val pb = ProcessBuilder(firebaseBinary(), "--version").redirectErrorStream(true)
+        nodeBinDir()?.let { dir -> pb.environment().compute("PATH") { _, old -> dir + File.pathSeparator + (old ?: "") } }
+        val p = pb.start()
+        val out = p.inputStream.bufferedReader().readText().trim()
+        out.lines().last().takeIf { p.waitFor() == 0 }
+    }.getOrNull()
 
     private fun nodeMajor(node: File): Int = runCatching {
         val p = ProcessBuilder(node.absolutePath, "--version").redirectErrorStream(true).start()

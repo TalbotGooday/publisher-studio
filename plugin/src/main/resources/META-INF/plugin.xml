@@ -7,5 +7,6 @@
             anchor="right"
             icon="AllIcons.Actions.Upload"
             factoryClass="com.fivesky.fbpublisher.idea.FbpubToolWindowFactory" />
+        <notificationGroup id="Firebase Publisher" displayType="BALLOON" />
     </extensions>
 </idea-plugin>

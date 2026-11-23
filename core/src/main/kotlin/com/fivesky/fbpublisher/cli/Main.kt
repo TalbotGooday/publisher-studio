@@ -1,10 +1,12 @@
 package com.fivesky.fbpublisher.cli
 
 import com.fivesky.fbpublisher.analyze.ProjectAnalyzer
+import com.fivesky.fbpublisher.build.Groups
 import com.fivesky.fbpublisher.build.LogLine
 import com.fivesky.fbpublisher.build.Runner
 import com.fivesky.fbpublisher.model.Project
 import com.fivesky.fbpublisher.model.Store
+import com.fivesky.fbpublisher.model.currentApp
 import com.fivesky.fbpublisher.model.withVariant
 import kotlinx.coroutines.runBlocking
 import java.io.File
@@ -23,6 +25,9 @@ fun main(args: Array<String>) {
         "info" -> cmdInfo(rest)
         "add" -> cmdAdd(rest)
         "flavors" -> cmdFlavors(rest)
+        "rename" -> cmdRename(rest)
+        "app" -> cmdApp(rest)
+        "groups" -> exitProcess(cmdGroups(rest))
         "build" -> exitProcess(cmdRun(rest, distribute = false))
         "distribute", "dist" -> exitProcess(cmdRun(rest, distribute = true))
         "launch", "run" -> exitProcess(cmdLaunch(rest))
@@ -40,7 +45,7 @@ private fun cmdList() {
         println(p.name)
         println("  path:    ${p.path}")
         println("  task:    ${p.gradleTask}")
-        println("  appId:   ${p.firebaseAppId.ifBlank { "(none)" }}")
+        println("  appId:   ${p.firebaseAppId.ifBlank { "(none)" }}" + p.currentApp.let { if (it.isBlank()) "" else " ($it)" })
         if (p.flavors.isNotEmpty()) println("  flavors: ${p.flavors.joinToString()}")
     }
 }
@@ -51,6 +56,7 @@ private fun cmdInfo(args: List<String>) {
     println("path:     ${p.path}")
     println("task:     ${p.gradleTask}")
     println("appId:    ${p.firebaseAppId.ifBlank { "(none)" }}")
+    p.firebaseApps.forEach { (pkg, id) -> println("    ${if (id == p.firebaseAppId) "*" else "-"} $pkg  $id") }
     println("groups:   ${p.firebaseGroups.ifBlank { "(none)" }}")
     println("testers:  ${p.firebaseTesters.ifBlank { "(none)" }}")
     println("flavors:  ${if (p.flavors.isEmpty()) "(none)" else p.flavors.joinToString()}")
@@ -68,7 +74,7 @@ private fun cmdAdd(args: List<String>) {
     val projects = Store.load().toMutableList()
     var added = 0
     for (np in result.projects) {
-        if (projects.any { it.path == np.path && it.firebaseAppId == np.firebaseAppId }) {
+        if (projects.any { it.path == np.path }) {
             println("  already exists: ${np.name}")
         } else {
             projects.add(np); added++
@@ -82,13 +88,10 @@ private fun cmdFlavors(args: List<String>) {
     val projects = Store.load().toMutableList()
     val idx = projects.indexOfFirst { it.name.equals(name, ignoreCase = true) }
     if (idx < 0) fail("No project named '$name'")
-    val fl = ProjectAnalyzer.flavorsForProject(File(projects[idx].path))
-    projects[idx] = projects[idx].copy(
-        flavors = fl.map { it.name },
-        flavorAppIds = fl.mapNotNull { f -> f.appId?.let { f.name to it } }.toMap(),
-        flavorGroups = fl.mapNotNull { f -> f.groups?.let { f.name to it } }.toMap(),
-    )
+    projects[idx] = ProjectAnalyzer.refresh(projects[idx])
     Store.save(projects)
+    val fl = ProjectAnalyzer.flavorsForProject(File(projects[idx].path))
+    if (projects[idx].firebaseApps.isNotEmpty()) println("Firebase apps: ${projects[idx].firebaseApps.keys.joinToString()}")
     if (fl.isEmpty()) {
         println("No product flavors found.")
     } else {
@@ -96,15 +99,64 @@ private fun cmdFlavors(args: List<String>) {
     }
 }
 
+private fun cmdRename(args: List<String>) {
+    val (name, newName) = args.takeIf { it.size == 2 } ?: fail("Usage: fbpub rename <name> <new name>")
+    if (newName.isBlank()) fail("Name can't be blank")
+    val p = resolve(name)
+    Store.save(Store.load().map { if (it.id == p.id) it.copy(name = newName) else it })
+    println("Renamed '${p.name}' → '$newName'")
+}
+
+/** Show the project's Firebase apps (* = selected), or store a new selection. */
+private fun cmdApp(args: List<String>) {
+    val p = resolve(args.firstOrNull() ?: fail("Usage: fbpub app <name> [package]"))
+    val pkg = args.getOrNull(1)
+    if (pkg == null) {
+        if (p.firebaseApps.isEmpty()) println("No Firebase apps stored — re-add the project.")
+        p.firebaseApps.forEach { (k, id) -> println("${if (id == p.firebaseAppId) "*" else " "} $k   $id") }
+        return
+    }
+    val id = p.firebaseApps[pkg] ?: fail("Unknown package '$pkg'. Options: ${p.firebaseApps.keys.joinToString()}")
+    Store.save(Store.load().map { if (it.id == p.id) it.copy(firebaseAppId = id) else it })
+    println("Selected $pkg ($id)")
+}
+
+/** List the Firebase tester groups, and optionally store a selection on the project. */
+private fun cmdGroups(args: List<String>): Int {
+    val o = Opts(args)
+    val name = o.positional.firstOrNull() ?: return usageErr("fbpub groups <name> [--set a,b]")
+    val project = resolve(name)
+    val result = runBlocking { Groups.list(project) }
+    val groups = result.getOrElse {
+        System.err.println("Couldn't load tester groups: ${it.message}")
+        return 1
+    }
+    o.flags["set"]?.let { set ->
+        val chosen = Groups.parse(set)
+        val unknown = chosen.filterNot { c -> groups.any { it.alias == c } }
+        if (unknown.isNotEmpty()) println("Warning: not in this Firebase project: ${unknown.joinToString()}")
+        Store.save(Store.load().map { if (it.id == project.id) it.copy(firebaseGroups = chosen.joinToString(",")) else it })
+        println("Saved groups: ${chosen.joinToString(",").ifBlank { "(none)" }}")
+        return 0
+    }
+    if (groups.isEmpty()) { println("No tester groups in this Firebase project."); return 0 }
+    val selected = Groups.parse(project.firebaseGroups)
+    groups.forEach { g ->
+        val mark = if (g.alias in selected) "*" else " "
+        println("$mark ${g.alias}   testers=${g.testerCount}")
+    }
+    return 0
+}
+
 private fun cmdRun(args: List<String>, distribute: Boolean): Int {
     val o = Opts(args)
     val name = o.positional.firstOrNull()
         ?: return usageErr("fbpub ${if (distribute) "distribute" else "build"} <name> [--flavor F] [--type debug|release]" +
-            if (distribute) " [--groups G] [--notes N] [--no-build]" else "")
+            if (distribute) " [--app P] [--groups G] [--notes N] [--no-build]" else "")
     val type = o.flags["type"]?.lowercase()
     if (type != null && type !in setOf("debug", "release")) return usageErr("--type must be 'debug' or 'release'")
 
-    val eff = resolve(name).withVariant(o.flags["flavor"], type, o.flags["groups"], o.flags["notes"])
+    val eff = resolve(name).withVariant(o.flags["flavor"], type, o.flags["groups"], o.flags["notes"], o.flags["app"])
     println("Project: ${eff.name}")
     println("Task:    ${eff.gradleTask}")
     if (distribute) {
@@ -190,6 +242,9 @@ private fun usage() {
           info <name>                              show one project's config + flavors
           add <path>                               analyze a folder and add project(s)
           flavors <name>                           re-scan product flavors (+ per-flavor appId)
+          app <name> [package]                     list Firebase apps (* = selected) or select one
+          rename <name> <new name>                 set a custom project name
+          groups <name> [--set a,b]                list Firebase tester groups (* = selected)
           build <name> [opts]                      run the Gradle build only
           distribute <name> [opts]                 build, find the APK, upload to Firebase
           launch <name> [opts]                     build, install the APK on a device, and run it
@@ -197,6 +252,7 @@ private fun usage() {
         Options (build/distribute/launch):
           --flavor <name>     product flavor  → task assemble<Flavor><Type> (also sets its appId)
           --type <debug|release>   build type (default: from the project's stored task)
+          --app <package>     Firebase app (applicationId) to upload to, one-off
           --groups <a,b>      tester groups override        (distribute)
           --notes <text>      release notes override        (distribute)
           --no-build          use the last built APK without rebuilding (distribute, launch)

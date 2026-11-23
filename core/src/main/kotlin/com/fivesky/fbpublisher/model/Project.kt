@@ -18,7 +18,10 @@ data class Project(
     val path: String = "",
     val gradleTask: String = "assembleRelease",
     val apkFilter: String = "",
+    /** The Firebase App ID uploads go to — normally one of [firebaseApps]. */
     val firebaseAppId: String = "",
+    /** Every Android app in google-services.json: package name → Firebase App ID (the picker's options). */
+    val firebaseApps: Map<String, String> = emptyMap(),
     val firebaseGroups: String = "",
     val firebaseTesters: String = "",
     val releaseNotes: String = "",
