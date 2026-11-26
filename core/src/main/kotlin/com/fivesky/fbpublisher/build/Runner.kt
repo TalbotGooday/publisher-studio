@@ -1,5 +1,6 @@
 package com.fivesky.fbpublisher.build
 
+import com.fivesky.fbpublisher.model.HookEvent
 import com.fivesky.fbpublisher.model.Project
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.coroutineScope
@@ -22,6 +23,13 @@ sealed interface LogLine {
 }
 
 object Runner {
+
+    /** Emit [line], fire [event]'s webhooks, and return whether it was a success. */
+    private suspend fun report(project: Project, event: HookEvent, line: LogLine, onLine: (LogLine) -> Unit, apk: File? = null): Boolean {
+        onLine(line)
+        Hooks.fire(project, event, line.text, apk, onLine)
+        return line is LogLine.Success
+    }
 
     /** Resolve the firebase CLI, tolerating a PATH that lacks the npm global bin dir. */
     fun firebaseBinary(): String {
@@ -167,29 +175,23 @@ object Runner {
         val dir = File(project.path)
         val gradlew = File(dir, if (isWindows()) "gradlew.bat" else "gradlew")
         if (!gradlew.exists()) {
-            onLine(LogLine.Failure("gradlew not found in ${dir.path}"))
-            return@withContext false
+            return@withContext report(project, HookEvent.BUILD_FAILED, LogLine.Failure("gradlew not found in ${dir.path}"), onLine)
         }
         gradlew.setExecutable(true)
         val cmd = listOf(gradlew.absolutePath) + project.gradleTask.trim().split(Regex("\\s+"))
-        onLine(LogLine.Info("Building ${project.name}…"))
+        report(project, HookEvent.BUILD_STARTED, LogLine.Info("Building ${project.name}…"), onLine)
         val code = exec(cmd, dir, onLine)
         currentCoroutineContext().ensureActive() // a cancelled build reports as cancelled, not failed
-        if (code == 0) {
-            onLine(LogLine.Success("Build succeeded"))
-            true
-        } else {
-            onLine(LogLine.Failure("Build failed (exit $code)"))
-            false
-        }
+        if (code == 0) report(project, HookEvent.BUILD_SUCCEEDED, LogLine.Success("Build succeeded"), onLine)
+        else report(project, HookEvent.BUILD_FAILED, LogLine.Failure("Build failed (exit $code)"), onLine)
     }
 
     /** Upload [apk] to Firebase App Distribution. Returns true on success. */
     suspend fun distribute(project: Project, apk: File, onLine: (LogLine) -> Unit): Boolean =
         withContext(Dispatchers.IO) {
             if (project.firebaseAppId.isBlank()) {
-                onLine(LogLine.Failure("Firebase App ID is empty — set it in the project settings"))
-                return@withContext false
+                return@withContext report(project, HookEvent.UPLOAD_FAILED,
+                    LogLine.Failure("Firebase App ID is empty — set it in the project settings"), onLine, apk)
             }
             val cmd = buildList {
                 add(firebaseBinary())
@@ -203,13 +205,8 @@ object Runner {
             onLine(LogLine.Info("Uploading ${apk.name} to Firebase…"))
             val code = exec(cmd, File(project.path), onLine, prependPath = nodeBinDir())
             currentCoroutineContext().ensureActive()
-            if (code == 0) {
-                onLine(LogLine.Success("Distributed to Firebase App Distribution"))
-                true
-            } else {
-                onLine(LogLine.Failure("Firebase upload failed (exit $code)"))
-                false
-            }
+            if (code == 0) report(project, HookEvent.UPLOAD_SUCCEEDED, LogLine.Success("Distributed to Firebase App Distribution"), onLine, apk)
+            else report(project, HookEvent.UPLOAD_FAILED, LogLine.Failure("Firebase upload failed (exit $code)"), onLine, apk)
         }
 
     /** Build, locate the APK, then distribute it. */
@@ -217,10 +214,8 @@ object Runner {
         val start = System.currentTimeMillis()
         if (!build(project, onLine)) return false
         val apk = locateBuiltApk(project, start, onLine)
-        if (apk == null) {
-            onLine(LogLine.Failure("No APK found under build/outputs — check the task or set an APK filter"))
-            return false
-        }
+            ?: return report(project, HookEvent.UPLOAD_FAILED,
+                LogLine.Failure("No APK found under build/outputs — check the task or set an APK filter"), onLine)
         onLine(LogLine.Info("Found APK: ${apk.path}"))
         return distribute(project, apk, onLine)
     }
@@ -228,10 +223,7 @@ object Runner {
     /** Distribute the most recent existing APK without rebuilding. */
     suspend fun distributeExisting(project: Project, onLine: (LogLine) -> Unit): Boolean {
         val apk = findApk(project, 0)
-        if (apk == null) {
-            onLine(LogLine.Failure("No existing APK found under build/outputs"))
-            return false
-        }
+            ?: return report(project, HookEvent.UPLOAD_FAILED, LogLine.Failure("No existing APK found under build/outputs"), onLine)
         onLine(LogLine.Info("Using APK: ${apk.path}"))
         return distribute(project, apk, onLine)
     }
@@ -302,22 +294,21 @@ object Runner {
             val dir = File(project.path)
 
             if (connectedDevices(adb) == 0) {
-                onLine(LogLine.Failure("No device/emulator connected — start one and check `adb devices`"))
-                return@withContext false
+                return@withContext report(project, HookEvent.LAUNCH_FAILED,
+                    LogLine.Failure("No device/emulator connected — start one and check `adb devices`"), onLine, apk)
             }
 
             onLine(LogLine.Info("Installing ${apk.name}…"))
             val installCode = exec(listOf(adb, "install", "-r", apk.absolutePath), dir, onLine)
             currentCoroutineContext().ensureActive()
             if (installCode != 0) {
-                onLine(LogLine.Failure("adb install failed"))
-                return@withContext false
+                return@withContext report(project, HookEvent.LAUNCH_FAILED, LogLine.Failure("adb install failed"), onLine, apk)
             }
 
             val info = readApkLaunchInfo(apk)
             if (info == null) {
-                onLine(LogLine.Failure("Installed, but couldn't read the package name from the APK (aapt not found)"))
-                return@withContext false
+                return@withContext report(project, HookEvent.LAUNCH_FAILED,
+                    LogLine.Failure("Installed, but couldn't read the package name from the APK (aapt not found)"), onLine, apk)
             }
 
             onLine(LogLine.Info("Launching ${info.packageName}…"))
@@ -327,13 +318,8 @@ object Runner {
                 // Fall back to the launcher intent when the manifest has no explicit launchable activity.
                 listOf(adb, "shell", "monkey", "-p", info.packageName, "-c", "android.intent.category.LAUNCHER", "1")
             }
-            if (exec(launchCmd, dir, onLine) == 0) {
-                onLine(LogLine.Success("Launched ${info.packageName}"))
-                true
-            } else {
-                onLine(LogLine.Failure("Launch failed"))
-                false
-            }
+            if (exec(launchCmd, dir, onLine) == 0) report(project, HookEvent.LAUNCHED, LogLine.Success("Launched ${info.packageName}"), onLine, apk)
+            else report(project, HookEvent.LAUNCH_FAILED, LogLine.Failure("Launch failed"), onLine, apk)
         }
 
     /** Build, locate the APK, then install and launch it on a device/emulator. */
@@ -341,10 +327,8 @@ object Runner {
         val start = System.currentTimeMillis()
         if (!build(project, onLine)) return false
         val apk = locateBuiltApk(project, start, onLine)
-        if (apk == null) {
-            onLine(LogLine.Failure("No APK found under build/outputs — check the task or set an APK filter"))
-            return false
-        }
+            ?: return report(project, HookEvent.LAUNCH_FAILED,
+                LogLine.Failure("No APK found under build/outputs — check the task or set an APK filter"), onLine)
         onLine(LogLine.Info("Found APK: ${apk.path}"))
         return installAndLaunch(project, apk, onLine)
     }

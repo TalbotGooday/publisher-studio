@@ -43,6 +43,7 @@ The toolbar has these controls, from left to right:
 | App picker | Choose the Firebase app (applicationId) to upload to |
 | Groups | Choose the tester groups, loaded from Firebase |
 | **+** / ✎ / **−** | Add, rename or remove a project |
+| 🌐 **Webhooks…** | Per-event webhooks (POST JSON) for the project; shared with the app and CLI |
 | **Rescan** | Re-read the flavors and Firebase apps from disk |
 
 Below the toolbar:

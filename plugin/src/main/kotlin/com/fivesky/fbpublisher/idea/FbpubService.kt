@@ -6,6 +6,7 @@ import com.fivesky.fbpublisher.build.LogLine
 import com.fivesky.fbpublisher.build.ReleasePage
 import com.fivesky.fbpublisher.build.Releases
 import com.fivesky.fbpublisher.build.TesterGroup
+import com.fivesky.fbpublisher.model.Hook
 import com.fivesky.fbpublisher.model.Store
 import com.fivesky.fbpublisher.model.currentBuildType
 import com.fivesky.fbpublisher.model.currentFlavor
@@ -251,6 +252,12 @@ class FbpubService(private val ide: IdeProject, private val scope: CoroutineScop
         availableGroups = emptyList()
         changed()
         reloadGroups(quiet = true)
+    }
+
+    /** Store the selected project's webhooks (shared with the app and CLI). */
+    fun setHooks(hooks: List<Hook>) {
+        val p = current() ?: return
+        update(p.copy(hooks = hooks))
     }
 
     fun rename(newName: String) {

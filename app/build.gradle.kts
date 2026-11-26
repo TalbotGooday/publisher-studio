@@ -22,6 +22,7 @@ compose.desktop {
     application {
         mainClass = "com.fivesky.fbpublisher.MainKt"
         nativeDistributions {
+            modules("java.net.http", "jdk.crypto.ec") // webhooks: HttpClient + HTTPS
             targetFormats(TargetFormat.Deb, TargetFormat.AppImage)
             packageName = "firebase-publisher"
             packageVersion = "1.0.0"

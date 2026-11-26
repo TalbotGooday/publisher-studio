@@ -47,6 +47,7 @@ class FbpubToolWindowFactory : ToolWindowFactory, DumbAware {
             Separator(),
             AddAction(),
             RenameAction(),
+            HooksAction(),
             RemoveAction(),
             RescanAction(),
         )
@@ -136,6 +137,22 @@ private class RenameAction : AnAction("Rename Project", "Set a custom name for t
         val name = Messages.showInputDialog(e.project, "Project name:", "Rename Project", null, target.name, null)
             ?.trim()?.takeIf { it.isNotEmpty() } ?: return
         service.rename(name)
+    }
+}
+
+private class HooksAction : AnAction("Webhooks…", "Webhooks fired on build, upload and launch events", AllIcons.General.Web), DumbAware {
+    override fun getActionUpdateThread() = ActionUpdateThread.BGT
+    override fun update(e: AnActionEvent) {
+        val service = e.service
+        e.presentation.isEnabled = service != null && !service.isRunning && service.current() != null
+    }
+
+    override fun actionPerformed(e: AnActionEvent) {
+        val ide = e.project ?: return
+        val service = e.service ?: return
+        val target = service.current() ?: return
+        val dialog = HooksDialog(ide, target.hooks)
+        if (dialog.showAndGet()) service.setHooks(dialog.hooks)
     }
 }
 

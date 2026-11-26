@@ -42,6 +42,8 @@ import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Button
+import androidx.compose.material3.Checkbox
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Divider
@@ -86,6 +88,8 @@ import com.fivesky.fbpublisher.analyze.ProjectAnalyzer
 import com.fivesky.fbpublisher.build.Groups
 import com.fivesky.fbpublisher.build.LogLine
 import com.fivesky.fbpublisher.build.Runner
+import com.fivesky.fbpublisher.model.Hook
+import com.fivesky.fbpublisher.model.HookEvent
 import com.fivesky.fbpublisher.model.Project
 import com.fivesky.fbpublisher.model.currentApp
 import com.fivesky.fbpublisher.model.Store
@@ -402,6 +406,8 @@ private fun ProjectDetail(
             GroupsPicker(draft, enabled = !running, onChange = onChange)
             Field("Testers emails (comma-separated)", draft.firebaseTesters) { onChange(draft.copy(firebaseTesters = it)) }
             Field("Release notes", draft.releaseNotes, singleLine = false) { onChange(draft.copy(releaseNotes = it)) }
+            Divider(Modifier.padding(vertical = 4.dp))
+            HooksEditor(draft, enabled = !running, onChange = onChange)
 
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 OutlinedButton(onClick = onSave, enabled = !running) { Text("Save") }
@@ -688,6 +694,49 @@ private fun GroupsPicker(project: Project, enabled: Boolean, onChange: (Project)
             }
         }
         Field("Tester groups (comma-separated)", project.firebaseGroups) { onChange(project.copy(firebaseGroups = it)) }
+    }
+}
+
+/** Webhook builder: one row per hook — on/off, event, URL, optional `Name: value` headers. */
+@Composable
+private fun HooksEditor(project: Project, enabled: Boolean, onChange: (Project) -> Unit) {
+    fun update(i: Int, h: Hook) = onChange(project.copy(hooks = project.hooks.toMutableList().also { it[i] = h }))
+
+    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text("Webhooks", color = MaterialTheme.colorScheme.onSurfaceVariant)
+            OutlinedButton(onClick = { onChange(project.copy(hooks = project.hooks + Hook())) }, enabled = enabled) {
+                Icon(Icons.Default.Add, contentDescription = null)
+                Spacer(Modifier.width(4.dp)); Text("Add hook")
+            }
+        }
+        project.hooks.forEachIndexed { i, hook ->
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Checkbox(hook.enabled, onCheckedChange = { update(i, hook.copy(enabled = it)) }, enabled = enabled)
+                DropdownField(hook.event.name.lowercase(), enabled = enabled) { dismiss ->
+                    HookEvent.entries.forEach { e ->
+                        DropdownMenuItem(text = { Text(e.name.lowercase()) }, onClick = { update(i, hook.copy(event = e)); dismiss() })
+                    }
+                }
+                OutlinedTextField(
+                    value = hook.url,
+                    onValueChange = { update(i, hook.copy(url = it)) },
+                    label = { Text("URL (POST, JSON)") },
+                    singleLine = true,
+                    enabled = enabled,
+                    modifier = Modifier.weight(1f),
+                )
+                IconButton(onClick = { onChange(project.copy(hooks = project.hooks.filterIndexed { j, _ -> j != i })) }, enabled = enabled) {
+                    Icon(Icons.Default.Delete, contentDescription = "Remove hook")
+                }
+            }
+            Field("Headers (one per line, Name: value)", hook.headers, singleLine = false) { update(i, hook.copy(headers = it)) }
+            Field(
+                "JSON body (optional — blank sends the default; {event} {project} {task} {appId} {message} {apk} {timestamp})",
+                hook.body,
+                singleLine = false,
+            ) { update(i, hook.copy(body = it)) }
+        }
     }
 }
 

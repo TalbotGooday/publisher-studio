@@ -31,4 +31,27 @@ data class Project(
     val flavorAppIds: Map<String, String> = emptyMap(),
     /** Per-flavor tester groups, from each flavor's `firebaseAppDistribution { groups = … }`. */
     val flavorGroups: Map<String, String> = emptyMap(),
+    /** Webhooks fired by the Runner pipeline; stored per user, like everything in this file. */
+    val hooks: List<Hook> = emptyList(),
 )
+
+/** Pipeline moments a [Hook] can subscribe to. Sent lowercased as the payload's `event`. */
+enum class HookEvent { BUILD_STARTED, BUILD_SUCCEEDED, BUILD_FAILED, UPLOAD_SUCCEEDED, UPLOAD_FAILED, LAUNCHED, LAUNCH_FAILED }
+
+/**
+ * POST a JSON payload to [url] whenever [event] fires. [headers] is raw text, one `Name: value`
+ * per line (e.g. `Authorization: Bearer …`), kept as a string so the editor never eats a half-typed line.
+ */
+@Serializable
+data class Hook(
+    val event: HookEvent = HookEvent.UPLOAD_SUCCEEDED,
+    val url: String = "",
+    val headers: String = "",
+    /**
+     * JSON body template; blank = the default payload. `{event}`, `{project}`, `{task}`, `{appId}`,
+     * `{message}`, `{apk}`, `{timestamp}` are replaced with JSON-escaped values, so put them inside quotes.
+     */
+    val body: String = "",
+    val enabled: Boolean = true,
+)
+
