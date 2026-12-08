@@ -281,7 +281,7 @@ private fun usageErr(usage: String): Int {
 private fun usage() {
     println(
         """
-        fbpub — Firebase Publisher CLI
+        fbpub — Publisher Studio CLI
 
         Commands:
           gui                                      launch the desktop app

@@ -4,6 +4,7 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.remember
 import androidx.compose.ui.platform.LocalLocalization
 import androidx.compose.ui.platform.PlatformLocalization
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Window
@@ -22,7 +23,8 @@ fun main() {
         val screen = remember { GraphicsEnvironment.getLocalGraphicsEnvironment().maximumWindowBounds }
         Window(
             onCloseRequest = ::exitApplication,
-            title = "Firebase Publisher",
+            title = "Publisher Studio",
+            icon = painterResource("icon.png"),
             state = rememberWindowState(size = DpSize(minOf(1440, screen.width).dp, minOf(900, screen.height).dp)),
         ) {
             // Below this the dock zones have nothing left to give.

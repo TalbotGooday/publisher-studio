@@ -3,10 +3,10 @@
 
     <extensions defaultExtensionNs="com.intellij">
         <toolWindow
-            id="Firebase Publisher"
+            id="Publisher Studio"
             anchor="right"
-            icon="AllIcons.Actions.Upload"
+            icon="/icons/toolWindow.svg"
             factoryClass="com.fivesky.fbpublisher.idea.FbpubToolWindowFactory" />
-        <notificationGroup id="Firebase Publisher" displayType="BALLOON" />
+        <notificationGroup id="Publisher Studio" displayType="BALLOON" />
     </extensions>
 </idea-plugin>

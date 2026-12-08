@@ -85,7 +85,7 @@ class FbpubToolWindowFactory : ToolWindowFactory, DumbAware {
 
     private fun withToolbar(actions: DefaultActionGroup, content: JComponent) = SimpleToolWindowPanel(true, true).apply {
         setContent(content)
-        toolbar = ActionManager.getInstance().createActionToolbar("FirebasePublisher", actions, true)
+        toolbar = ActionManager.getInstance().createActionToolbar("PublisherStudio", actions, true)
             .also { it.targetComponent = this }.component
     }
 }

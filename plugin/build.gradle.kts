@@ -41,7 +41,7 @@ intellijPlatform {
     }
     pluginConfiguration {
         id = "com.fivesky.fbpublisher"
-        name = "Firebase Publisher"
+        name = "Publisher Studio"
         version = project.version.toString()
         vendor { name = "5sky" }
         description = "Build an Android project and push the APK to Firebase App Distribution, " +

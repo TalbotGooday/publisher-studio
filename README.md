@@ -1,4 +1,4 @@
-# Firebase Publisher
+# Publisher Studio
 
 Десктопний застосунок (Compose Multiplatform Desktop, Kotlin) для керування Android-проєктами:
 зберігає список проєктів, збирає білд через Gradle і завантажує APK у **Firebase App Distribution**.
@@ -122,7 +122,7 @@ ln -sf "$PWD/completions/fbpub.bash" ~/.local/share/bash-completion/completions/
 
 ## Плагін для Android Studio
 
-Той самий рушій (`:core`) як плагін IDE: tool window «Firebase Publisher» знизу — консоль
+Той самий рушій (`:core`) як плагін IDE: tool window «Publisher Studio» знизу — консоль
 і кнопки Build / Distribute / Run on Device, плюс пікери проєкту, flavor, build type і **груп
 тестерів** (мультивибір: список тягнеться з Firebase при відкритті вікна та при зміні проєкту,
 пункт **Reload from Firebase** перечитує).

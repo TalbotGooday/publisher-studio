@@ -1,4 +1,4 @@
-# Firebase Publisher — Android Studio plugin
+# Publisher Studio — Android Studio plugin
 
 Build an Android app and upload the APK to Firebase App Distribution, or install and launch it on a
 device. Everything is done from a panel in Android Studio.
@@ -29,8 +29,8 @@ device. Everything is done from a panel in Android Studio.
 
 The plugin is a tool window, not an entry in the **Tools** menu. Open it in either of these ways:
 
-- **View → Tool Windows → Firebase Publisher**.
-- Click the **Firebase Publisher** icon (an upload arrow) on the right-hand sidebar.
+- **View → Tool Windows → Publisher Studio**.
+- Click the **Publisher Studio** icon (a box with a paper plane) on the right-hand sidebar.
 
 The tool window has four tabs: **Build, Launch & Firebase**, **Google Play**, **Troubleshooting** and
 **Guides**. The **?** buttons open the matching guide.

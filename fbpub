@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# fbpub — launcher for the Firebase Publisher CLI.
+# fbpub — launcher for the Publisher Studio CLI.
 # Builds the standalone jar on first run (or with --rebuild), then runs it.
 set -euo pipefail
 

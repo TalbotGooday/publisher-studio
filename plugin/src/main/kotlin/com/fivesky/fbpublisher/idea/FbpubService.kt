@@ -152,7 +152,7 @@ class FbpubService(private val ide: IdeProject, private val scope: CoroutineScop
     /** Warn once per window when the firebase CLI can't run — every upload depends on it. Blocks: call off the EDT. */
     fun checkFirebaseCli() {
         if (Runner.firebaseVersion() != null) return
-        NotificationGroupManager.getInstance().getNotificationGroup("Firebase Publisher")
+        NotificationGroupManager.getInstance().getNotificationGroup("Publisher Studio")
             .createNotification(
                 str("ide.cli.title"),
                 str("ide.cli.text"),
@@ -216,7 +216,7 @@ class FbpubService(private val ide: IdeProject, private val scope: CoroutineScop
         val h = JobHandler()
         val console = TextConsoleBuilderFactory.getInstance().createBuilder(ide).console
         console.attachToProcess(h)
-        val descriptor = RunContentDescriptor(console, h, console.component, "Firebase Publisher: $label")
+        val descriptor = RunContentDescriptor(console, h, console.component, "Publisher Studio: $label")
         RunContentManager.getInstance(ide)
             .showRunContent(DefaultRunExecutor.getRunExecutorInstance(), descriptor, lastRun)
         lastRun = descriptor
@@ -339,7 +339,7 @@ class FbpubService(private val ide: IdeProject, private val scope: CoroutineScop
             return
         }
         if (line is LogLine.Out || line is LogLine.Cmd) return
-        NotificationGroupManager.getInstance().getNotificationGroup("Firebase Publisher")
+        NotificationGroupManager.getInstance().getNotificationGroup("Publisher Studio")
             .createNotification(line.text, if (line is LogLine.Failure) NotificationType.ERROR else NotificationType.INFORMATION)
             .notify(ide)
     }

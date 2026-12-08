@@ -8,17 +8,23 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsFocusedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ArrowDropDown
+import androidx.compose.material3.Button
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
@@ -121,7 +127,8 @@ internal fun DropdownField(
     items: @Composable (dismiss: () -> Unit) -> Unit,
 ) = Labeled(label, modifier, inline = false) { m ->
     var expanded by remember { mutableStateOf(false) }
-    Box(m) {
+    BoxWithConstraints(m) {
+        val fieldWidth = maxWidth
         Row(
             Modifier.fillMaxWidth()
                 .alpha(if (enabled) 1f else DISABLED_ALPHA)
@@ -135,13 +142,28 @@ internal fun DropdownField(
             Text(value, Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
             Icon(Icons.Default.ArrowDropDown, contentDescription = null)
         }
-        DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) { items { expanded = false } }
+        // At least as wide as the field it opens from.
+        DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }, modifier = Modifier.widthIn(min = fieldWidth)) { items { expanded = false } }
     }
 }
 
 @Composable
 internal fun MenuItem(text: String, enabled: Boolean = true, onClick: () -> Unit) =
     DropdownMenuItem(text = { Text(text) }, onClick = onClick, modifier = Modifier.height(controlHeight), enabled = enabled)
+
+/** Small filled button for a block's "add" action. */
+@Composable
+internal fun CompactButton(text: String, icon: ImageVector, enabled: Boolean = true, onClick: () -> Unit) = Button(
+    onClick = onClick,
+    modifier = Modifier.height(24.dp),
+    enabled = enabled,
+    shape = MaterialTheme.shapes.extraSmall,
+    contentPadding = PaddingValues(horizontal = 8.dp),
+) {
+    Icon(icon, contentDescription = null, Modifier.size(14.dp))
+    Spacer(Modifier.width(4.dp))
+    Text(text, style = MaterialTheme.typography.labelMedium, maxLines = 1)
+}
 
 /** Borderless accent-coloured button for secondary actions. */
 @Composable

@@ -27,10 +27,11 @@ compose.desktop {
             modules("java.net.http", "jdk.crypto.ec") // webhooks: HttpClient + HTTPS
             modules("jdk.localedata") // month names in languages other than English
             targetFormats(TargetFormat.Deb, TargetFormat.AppImage)
-            packageName = "firebase-publisher"
+            packageName = "publisher-studio"
             packageVersion = "1.0.0"
             description = "Manage Android projects: build and distribute to Firebase App Distribution"
             vendor = "5sky"
+            linux { iconFile.set(project.file("src/main/resources/icon.png")) }
         }
     }
 }

@@ -106,6 +106,12 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.material.icons.filled.ErrorOutline
+import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.runtime.key
+import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
@@ -177,6 +183,21 @@ import java.io.File
 /** The long-running pipelines a toolbar button can start; also the id of the active one. */
 enum class RunAction { BUILD, CLEAN, DISTRIBUTE, LAUNCH, DISTRIBUTE_EXISTING, PLAY, RESTART_ADB }
 
+/** One project's pipeline and log; projects run independently of each other. */
+@Stable
+private class ProjectRun {
+    /** Non-null while a pipeline runs; names which toolbar button is active (so it shows Cancel). */
+    var action by mutableStateOf<RunAction?>(null)
+
+    /** How the last pipeline ended; null before the first one and after a cancelled one. */
+    var succeeded by mutableStateOf<Boolean?>(null)
+    val log = mutableStateListOf<LogLine>()
+    var job: Job? = null
+
+    /** Folder the pipeline works in: the project's path can be edited meanwhile. */
+    var folder: File? = null
+}
+
 /** Dockable blocks of the main window; [value] is the persisted id — don't rename. */
 private enum class Block(override val value: String) : DockPanelId {
     PROJECTS("projects"), SETTINGS("settings"), BUILD("build"), RELEASES("releases"), WEBHOOKS("webhooks"), OUTPUT("output"),
@@ -196,12 +217,14 @@ fun App() = MaterialTheme(colorScheme = darkColorScheme()) {
     val projects = remember { mutableStateListOf<Project>().apply { addAll(Store.load()) } }
     var selectedId by remember { mutableStateOf(projects.firstOrNull()?.id) }
     var draft by remember { mutableStateOf(projects.firstOrNull()) }
-    // Non-null while a pipeline runs; names which toolbar button is active (so it shows Cancel).
-    var activeAction by remember { mutableStateOf<RunAction?>(null) }
-    var runJob by remember { mutableStateOf<Job?>(null) }
+    val runs = remember { mutableMapOf<String?, ProjectRun>() }
+    fun runOf(id: String?) = runs.getOrPut(id) { ProjectRun() }
+    // The selected project's run: all the blocks show only this one.
+    val shownRun = runOf(selectedId)
+    val activeAction = shownRun.action
     val running = activeAction != null
-    val log = remember { mutableStateListOf<LogLine>() }
-    val logChannel = remember { Channel<LogLine>(Channel.UNLIMITED) }
+    val log = shownRun.log
+    val logChannel = remember { Channel<Pair<ProjectRun, LogLine>>(Channel.UNLIMITED) }
     // Bumped to re-read the published builds: the Refresh button, or a finished upload.
     var releasesTick by remember { mutableStateOf(0) }
     val dock = rememberDockHostState("main", defaultDockLayout)
@@ -209,9 +232,12 @@ fun App() = MaterialTheme(colorScheme = darkColorScheme()) {
     var confirmProduction by remember { mutableStateOf(false) }
     var pendingDelete by remember { mutableStateOf<Project?>(null) }
 
+    /** Add [line] to the selected project's log. */
+    fun note(line: LogLine) { logChannel.trySend(runOf(selectedId) to line) }
+
     // Drain the log channel onto Compose state, preserving order.
     LaunchedEffect(Unit) {
-        for (line in logChannel) log.add(line)
+        for ((run, line) in logChannel) run.log.add(line)
     }
 
     fun select(p: Project) {
@@ -237,7 +263,7 @@ fun App() = MaterialTheme(colorScheme = darkColorScheme()) {
                 if (System.getProperty("os.name") == "Linux") ProcessBuilder("xdg-open", p.path)
                     .redirectErrorStream(true).redirectOutput(ProcessBuilder.Redirect.DISCARD).start()
                 else Desktop.getDesktop().open(File(p.path))
-            }.onFailure { logChannel.trySend(LogLine.Failure(str("open_failed", p.path, it.message))) }
+            }.onFailure { note(LogLine.Failure(str("open_failed", p.path, it.message))) }
         }
     }
 
@@ -245,30 +271,47 @@ fun App() = MaterialTheme(colorScheme = darkColorScheme()) {
         val idx = projects.indexOfFirst { it.id == p.id }
         if (idx < 0) return
         projects.removeAt(idx)
+        runs.remove(p.id)
         persist()
         if (selectedId == p.id) {
             draft = projects.getOrNull(idx.coerceAtMost(projects.lastIndex))
             selectedId = draft?.id
         }
-        logChannel.trySend(LogLine.Info(str("project.removed", p.name.ifBlank { str("project.unnamed") })))
+        note(LogLine.Info(str("project.removed", p.name.ifBlank { str("project.unnamed") })))
     }
 
     fun run(which: RunAction, action: suspend (Project, (LogLine) -> Unit) -> Boolean) {
         val d = draft ?: return
-        if (running) return
+        val run = runOf(d.id)
+        if (run.action != null) return
+        val folder = File(d.path).normalize()
+        val others = projects.filter { it.id != d.id && runOf(it.id).action != null }
+        // Two builds in one folder would pick up each other's APK.
+        others.firstOrNull { runOf(it.id).folder == folder }?.let { return note(LogLine.Failure(str("run.folder_busy", it.name))) }
+        if (which == RunAction.RESTART_ADB) others.firstOrNull { runOf(it.id).action == RunAction.LAUNCH }
+            ?.let { return note(LogLine.Failure(str("run.adb_busy", it.name))) }
         saveDraft()
-        log.clear()
-        activeAction = which
-        runJob = scope.launch {
+        run.log.clear()
+        run.folder = folder
+        run.succeeded = null
+        run.action = which
+        fun send(line: LogLine) { logChannel.trySend(run to line) }
+        run.job = scope.launch {
             try {
-                val ok = action(d) { line -> logChannel.trySend(line) }
-                if (ok && (which == RunAction.DISTRIBUTE || which == RunAction.DISTRIBUTE_EXISTING)) releasesTick++
+                val ok = action(d, ::send)
+                run.succeeded = ok
+                val uploaded = ok && (which == RunAction.DISTRIBUTE || which == RunAction.DISTRIBUTE_EXISTING)
+                if (uploaded && draft?.firebaseAppId == d.firebaseAppId) releasesTick++
             } catch (c: CancellationException) {
-                logChannel.trySend(LogLine.Failure(str("cancelled")))
+                send(LogLine.Failure(str("cancelled")))
                 throw c
+            } catch (e: Exception) {
+                // Uncaught, it would cancel the shared scope and with it every other project's run.
+                send(LogLine.Failure(e.message ?: e.toString()))
+                run.succeeded = false
             } finally {
-                activeAction = null
-                runJob = null
+                run.action = null
+                run.job = null
             }
         }
     }
@@ -277,15 +320,14 @@ fun App() = MaterialTheme(colorScheme = darkColorScheme()) {
 
     // Analyze dropped folders and add project configs (Firebase App ID from google-services.json).
     fun addFromFolders(files: List<File>) {
-        log.clear()
-        logChannel.trySend(LogLine.Info(str("drop.analyzing", files.size)))
+        val lines = mutableListOf<LogLine>(LogLine.Info(str("drop.analyzing", files.size)))
         val added = mutableListOf<Project>()
         for (f in files) {
             val result = ProjectAnalyzer.analyze(f)
-            result.messages.forEach { logChannel.trySend(LogLine.Out(it)) }
+            result.messages.mapTo(lines) { LogLine.Out(it) }
             for (p in result.projects) {
                 if (projects.any { it.path == p.path }) {
-                    logChannel.trySend(LogLine.Info("  " + str("drop.already", p.name)))
+                    lines += LogLine.Info("  " + str("drop.already", p.name))
                 } else {
                     projects.add(p)
                     added += p
@@ -295,10 +337,13 @@ fun App() = MaterialTheme(colorScheme = darkColorScheme()) {
         if (added.isNotEmpty()) {
             persist()
             select(added.last())
-            logChannel.trySend(LogLine.Success(str("drop.added", added.size)))
+            lines += LogLine.Success(str("drop.added", added.size))
         } else {
-            logChannel.trySend(LogLine.Info(str("drop.nothing")))
+            lines += LogLine.Info(str("drop.nothing"))
         }
+        // Into the log now on screen, but never over the output of a running pipeline.
+        runOf(selectedId).let { if (it.action == null) it.log.clear() }
+        lines.forEach(::note)
     }
 
     fun detectFlavors(d: Project) {
@@ -307,9 +352,9 @@ fun App() = MaterialTheme(colorScheme = darkColorScheme()) {
         saveDraft()
         val fl = ProjectAnalyzer.flavorsForProject(File(d.path))
         if (fresh.firebaseApps.isNotEmpty()) {
-            logChannel.trySend(LogLine.Info(str("scan.firebase_apps", fresh.firebaseApps.keys.joinToString())))
+            note(LogLine.Info(str("scan.firebase_apps", fresh.firebaseApps.keys.joinToString())))
         }
-        logChannel.trySend(
+        note(
             if (fl.isEmpty()) LogLine.Info(str("scan.no_flavors", d.path))
             else LogLine.Success(str("scan.flavors", fl.joinToString { f -> f.name + (f.appId?.let { " ($it)" } ?: "") })),
         )
@@ -354,29 +399,22 @@ fun App() = MaterialTheme(colorScheme = darkColorScheme()) {
         DockPanelSpec(
             Block.PROJECTS, str("block.projects"), DockSide.LEFT, Icons.Default.FolderOpen,
             toolbar = {
-                Button(
-                    onClick = { Project(name = str("project.new")).also { projects.add(it); persist(); select(it) } },
-                    modifier = Modifier.height(24.dp),
-                    shape = MaterialTheme.shapes.extraSmall,
-                    contentPadding = PaddingValues(horizontal = 8.dp),
-                ) {
-                    Icon(Icons.Default.Add, contentDescription = null, Modifier.size(14.dp))
-                    Spacer(Modifier.width(4.dp))
-                    Text(str("project.add"), style = MaterialTheme.typography.labelMedium, maxLines = 1)
+                CompactButton(str("project.add"), Icons.Default.Add) {
+                    Project(name = str("project.new")).also { projects.add(it); persist(); select(it) }
                 }
             },
         ) {
-            ProjectList(projects, selectedId, enabled = !running, onSelect = ::select, onOpen = ::openFolder, onDelete = { pendingDelete = it }, onSetup = { openGuide(Guide.FIREBASE) })
+            ProjectList(projects, selectedId, runOf = { runOf(it.id) }, onSelect = ::select, onOpen = ::openFolder, onDelete = { pendingDelete = it }, onSetup = { openGuide(Guide.FIREBASE) })
         },
         DockPanelSpec(
             Block.BUILD, str("block.build"), DockSide.CENTER, Icons.Default.Build,
             toolbar = {
                 val hasDraft = draft != null
                 DockBarAction(Icons.AutoMirrored.Filled.HelpOutline, str("guide.open_firebase")) { openGuide(Guide.FIREBASE) }
-                RunHeaderAction(str("action.build"), Icons.Default.Build, RunAction.BUILD, activeAction, hasDraft, { run(RunAction.BUILD, Runner::build) }) { runJob?.cancel() }
-                RunHeaderAction(str("action.launch"), Icons.Default.PhoneAndroid, RunAction.LAUNCH, activeAction, hasDraft, { run(RunAction.LAUNCH, Runner::buildAndLaunch) }) { runJob?.cancel() }
-                RunHeaderAction(str("action.distribute"), Icons.Default.PlayArrow, RunAction.DISTRIBUTE, activeAction, hasDraft, { run(RunAction.DISTRIBUTE, Runner::buildAndDistribute) }) { runJob?.cancel() }
-                RunHeaderAction(str("action.distribute_last"), Icons.Default.CloudUpload, RunAction.DISTRIBUTE_EXISTING, activeAction, hasDraft, { run(RunAction.DISTRIBUTE_EXISTING, Runner::distributeExisting) }) { runJob?.cancel() }
+                RunHeaderAction(str("action.build"), Icons.Default.Build, RunAction.BUILD, activeAction, hasDraft, { run(RunAction.BUILD, Runner::build) }) { shownRun.job?.cancel() }
+                RunHeaderAction(str("action.launch"), Icons.Default.PhoneAndroid, RunAction.LAUNCH, activeAction, hasDraft, { run(RunAction.LAUNCH, Runner::buildAndLaunch) }) { shownRun.job?.cancel() }
+                RunHeaderAction(str("action.distribute"), Icons.Default.PlayArrow, RunAction.DISTRIBUTE, activeAction, hasDraft, { run(RunAction.DISTRIBUTE, Runner::buildAndDistribute) }) { shownRun.job?.cancel() }
+                RunHeaderAction(str("action.distribute_last"), Icons.Default.CloudUpload, RunAction.DISTRIBUTE_EXISTING, activeAction, hasDraft, { run(RunAction.DISTRIBUTE_EXISTING, Runner::distributeExisting) }) { shownRun.job?.cancel() }
                 DockBarAction(Icons.Default.Save, str("project.save"), enabled = hasDraft && !running) { saveDraft() }
             },
         ) {
@@ -406,7 +444,7 @@ fun App() = MaterialTheme(colorScheme = darkColorScheme()) {
                     str("action.publish"), Icons.Default.Publish, RunAction.PLAY, activeAction,
                     enabled = draft?.let { it.playKeyPath.isNotBlank() && it.bundleTask != null } == true,
                     onRun = { draft?.let { if (isProductionTrack(it.playTrack) && !it.playDraft) confirmProduction = true else publish(false) } },
-                ) { runJob?.cancel() }
+                ) { shownRun.job?.cancel() }
                 DockBarAction(Icons.Default.Save, str("project.save"), enabled = draft != null && !running) { saveDraft() }
             },
         ) {
@@ -440,7 +478,7 @@ fun App() = MaterialTheme(colorScheme = darkColorScheme()) {
                 }
                 TextAction(str("common.clear"), Icons.Default.Delete, enabled = log.isNotEmpty()) { log.clear() }
             },
-        ) { LogPane(log, Modifier.fillMaxSize()) },
+        ) { key(shownRun) { LogPane(log, Modifier.fillMaxSize()) } },
         // Next to the log: that's where a failure shows up.
         DockPanelSpec(Block.TROUBLESHOOTING, str("block.troubleshooting"), DockSide.BOTTOM, Icons.Default.Healing, weight = .7f) {
             withDraft { d ->
@@ -448,7 +486,7 @@ fun App() = MaterialTheme(colorScheme = darkColorScheme()) {
                     d, running, activeAction,
                     onClean = { run(RunAction.CLEAN, Runner::clean) },
                     onRestartAdb = { run(RunAction.RESTART_ADB) { _, onLine -> Runner.restartAdb(onLine) } },
-                    onCancel = { runJob?.cancel() },
+                    onCancel = { shownRun.job?.cancel() },
                 )
             }
         },
@@ -524,7 +562,7 @@ fun App() = MaterialTheme(colorScheme = darkColorScheme()) {
 private fun ProjectList(
     projects: List<Project>,
     selectedId: String?,
-    enabled: Boolean,
+    runOf: (Project) -> ProjectRun,
     onSelect: (Project) -> Unit,
     onOpen: (Project) -> Unit,
     onDelete: (Project) -> Unit,
@@ -533,7 +571,7 @@ private fun ProjectList(
     Column(Modifier.fillMaxSize()) {
         LazyColumn(Modifier.weight(1f)) {
             items(projects, key = { it.id }) { p ->
-                ProjectRow(p, p.id == selectedId, enabled, onSelect = { onSelect(p) }, onOpen = { onOpen(p) }, onDelete = { onDelete(p) })
+                ProjectRow(p, p.id == selectedId, runOf(p), onSelect = { onSelect(p) }, onOpen = { onOpen(p) }, onDelete = { onDelete(p) })
                 HorizontalDivider()
             }
             item { DropHint() }
@@ -544,7 +582,7 @@ private fun ProjectList(
 }
 
 @Composable
-private fun ProjectRow(p: Project, selected: Boolean, enabled: Boolean, onSelect: () -> Unit, onOpen: () -> Unit, onDelete: () -> Unit) {
+private fun ProjectRow(p: Project, selected: Boolean, run: ProjectRun, onSelect: () -> Unit, onOpen: () -> Unit, onDelete: () -> Unit) {
     val colors = MaterialTheme.colorScheme
     var menu by remember { mutableStateOf(false) }
     Row(
@@ -575,16 +613,32 @@ private fun ProjectRow(p: Project, selected: Boolean, enabled: Boolean, onSelect
                 overflow = TextOverflow.Ellipsis,
             )
         }
+        RunStatus(run)
         Box {
             IconButton(onClick = { menu = true }, Modifier.size(28.dp)) {
                 Icon(Icons.Default.MoreVert, contentDescription = str("project.menu"), Modifier.size(18.dp))
             }
             DropdownMenu(menu, onDismissRequest = { menu = false }) {
                 MenuItem(str("project.open"), enabled = File(p.path).isDirectory) { menu = false; onOpen() }
-                MenuItem(str("project.remove_menu"), enabled = enabled) { menu = false; onDelete() }
+                MenuItem(str("project.remove_menu"), enabled = run.action == null) { menu = false; onDelete() }
             }
         }
     }
+}
+
+/** Spinner while the project's pipeline runs, then how it ended. */
+@Composable
+private fun RunStatus(run: ProjectRun) {
+    val ok = run.succeeded
+    if (run.action != null) {
+        val label = str("status.running")
+        CircularProgressIndicator(Modifier.size(16.dp).semantics { contentDescription = label }, strokeWidth = 2.dp)
+    } else if (ok != null) Icon(
+        if (ok) Icons.Default.CheckCircle else Icons.Default.ErrorOutline,
+        contentDescription = if (ok) str("status.succeeded") else str("status.failed"),
+        Modifier.size(16.dp),
+        tint = if (ok) Color(0xFF6BD98A) else Color(0xFFFF6B6B),
+    )
 }
 
 /** The app's icon, or a folder when there is none (or it can't be decoded). */
@@ -971,12 +1025,7 @@ private fun HooksEditor(project: Project, enabled: Boolean, onChange: (Project) 
     fun update(i: Int, h: Hook) = onChange(project.copy(hooks = project.hooks.toMutableList().also { it[i] = h }))
 
     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            OutlinedButton(onClick = { onChange(project.copy(hooks = project.hooks + Hook())) }, enabled = enabled) {
-                Icon(Icons.Default.Add, contentDescription = null)
-                Spacer(Modifier.width(4.dp)); Text(str("hooks.add"))
-            }
-        }
+        CompactButton(str("hooks.add"), Icons.Default.Add, enabled) { onChange(project.copy(hooks = project.hooks + Hook())) }
         project.hooks.forEachIndexed { i, hook ->
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Checkbox(hook.enabled, onCheckedChange = { update(i, hook.copy(enabled = it)) }, enabled = enabled)
