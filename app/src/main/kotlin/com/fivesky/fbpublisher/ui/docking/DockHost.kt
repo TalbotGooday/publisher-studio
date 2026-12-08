@@ -2,6 +2,7 @@
 
 package com.fivesky.fbpublisher.ui.docking
 
+import com.fivesky.fbpublisher.i18n.str
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
@@ -490,7 +491,7 @@ private fun DockCollapseButton(side: DockSide, collapsed: Boolean, onClick: () -
         DockSide.TOP -> Icons.Filled.KeyboardArrowDown
         DockSide.BOTTOM, DockSide.CENTER -> Icons.Filled.KeyboardArrowUp
     }
-    val label = (if (collapsed) "Expand " else "Collapse ") + side.label.lowercase()
+    val label = if (collapsed) str("dock.expand", side.label.lowercase()) else str("dock.collapse", side.label.lowercase())
     DockTooltip(label) {
         Box(
             Modifier
@@ -605,7 +606,7 @@ private fun DockRail(
 @Composable
 private fun DockPinAllButton(resolved: List<DockedPanel>, state: DockHostState) {
     val pinned = resolved.allPinned()
-    val label = if (pinned) "Unpin blocks" else "Pin all blocks"
+    val label = if (pinned) str("dock.unpin_blocks") else str("dock.pin_all")
     DockTooltip(label) {
         Box(
             Modifier.size(dockBarButton).clip(dockButtonShape).clickable { state.update { it.pinnedAll(resolved, !pinned) } },
@@ -627,14 +628,14 @@ private fun DockCatalogButton(catalog: List<DockedPanel>, state: DockHostState) 
     var open by remember { mutableStateOf(false) }
     var query by remember(open) { mutableStateOf("") }
     Box {
-        DockTooltip("Available blocks") {
+        DockTooltip(str("dock.available")) {
             Box(Modifier.size(dockBarButton).clip(dockButtonShape).clickable { open = true }, contentAlignment = Alignment.Center) {
-                Icon(Icons.Filled.MoreHoriz, "Available blocks", Modifier.size(dockBarIcon), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                Icon(Icons.Filled.MoreHoriz, str("dock.available"), Modifier.size(dockBarIcon), tint = MaterialTheme.colorScheme.onSurfaceVariant)
             }
         }
         DropdownMenu(open, { open = false }) {
             val found = catalog.filter { it.spec.title.contains(query.trim(), ignoreCase = true) }
-            Field("Search: ${found.size}", query, Modifier.padding(horizontal = 12.dp, vertical = 4.dp).width(240.dp)) { query = it }
+            Field(str("dock.search", found.size), query, Modifier.padding(horizontal = 12.dp, vertical = 4.dp).width(240.dp)) { query = it }
             found.forEach { panel ->
                 val onScreen = !panel.placement.hidden
                 val inRail = onScreen || panel.id in state.layout.railButtons
@@ -647,7 +648,7 @@ private fun DockCatalogButton(catalog: List<DockedPanel>, state: DockHostState) 
                     trailingIcon = {
                         Icon(
                             Icons.Filled.Check,
-                            if (inRail) "Button in rail" else null,
+                            if (inRail) str("dock.in_rail") else null,
                             Modifier.size(dockBarIcon),
                             tint = if (inRail) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.25f),
                         )
@@ -775,7 +776,7 @@ private fun DockSplitter(side: DockSide, state: DockHostState) {
     val base = Modifier
         .hoverable(interaction)
         .pointerHoverIcon(dockResizePointer(if (side.isVerticalStrip) DockResizeAxis.HORIZONTAL else DockResizeAxis.VERTICAL))
-        .semantics { contentDescription = "Resize ${side.label.lowercase()} area" }
+        .semantics { contentDescription = str("dock.resize_area", side.label.lowercase()) }
         .pointerInput(side) {
             detectDragGestures(
                 onDragStart = { dragging = true },
@@ -817,7 +818,7 @@ private fun DockStackSplitter(side: DockSide, state: DockHostState, index: Int, 
     val base = Modifier
         .hoverable(interaction)
         .pointerHoverIcon(dockResizePointer(if (side.isVerticalStrip) DockResizeAxis.VERTICAL else DockResizeAxis.HORIZONTAL))
-        .semantics { contentDescription = "Resize neighbouring blocks" }
+        .semantics { contentDescription = str("dock.resize_neighbours") }
         .pointerInput(side, index) {
             detectDragGestures(
                 onDragStart = { dragging = true },
@@ -958,7 +959,7 @@ private fun DockPanelFrame(
                     }
                     DockPanelMenu(panel, resolved, state, floating = false)
                     if (panel.spec.policy.closable && !panel.placement.pinned) {
-                        DockBarAction(Icons.Filled.Close, "Hide to rail") { state.update { it.visibilityToggled(resolved, panel.id) } }
+                        DockBarAction(Icons.Filled.Close, str("dock.hide")) { state.update { it.visibilityToggled(resolved, panel.id) } }
                     }
                 }
             }
@@ -1036,7 +1037,7 @@ private fun BoxScope.DockSheet(resolved: List<DockedPanel>, state: DockHostState
                         CompositionLocalProvider(LocalDockPanelActions provides dockPanelActions(panel, resolved, state)) { bar() }
                     }
                     DockPanelMenu(panel, resolved, state, floating = false)
-                    DockBarAction(Icons.Filled.Close, "Close") { state.sheetPanel = null }
+                    DockBarAction(Icons.Filled.Close, str("dock.close")) { state.sheetPanel = null }
                 }
                 HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
                 CompositionLocalProvider(LocalDockSide provides DockSide.RIGHT) {
@@ -1060,7 +1061,7 @@ private fun DockEdgeCornersToggle(side: DockSide, left: DockCorner, right: DockC
     val ownership = state.layout.cornerOwnership
     val leftOwner = ownership.owner(left)
     val rightOwner = ownership.owner(right)
-    val description = "Edge corners: ${left.label.lowercase()} — ${leftOwner.label} zone, ${right.label.lowercase()} — ${rightOwner.label} zone"
+    val description = str("dock.corners", left.label.lowercase(), leftOwner.label, right.label.lowercase(), rightOwner.label)
     DockTooltip(description) {
         IconButton(onClick = { state.update { it.edgeCornersCycled(left, right) } }, modifier = Modifier.size(dockRailSize)) {
             val outline = MaterialTheme.colorScheme.onSurfaceVariant
@@ -1105,7 +1106,7 @@ internal fun DockWorkspaceLayout.edgeCornersCycled(left: DockCorner, right: Dock
 private fun DockPanelMenu(panel: DockedPanel, resolved: List<DockedPanel>, state: DockHostState, floating: Boolean) {
     var open by remember { mutableStateOf(false) }
     Box {
-        DockBarAction(Icons.Filled.MoreVert, "Block actions") { open = true }
+        DockBarAction(Icons.Filled.MoreVert, str("dock.actions")) { open = true }
         DockPanelActionsMenu(panel, resolved, state, floating, open) { open = false }
     }
 }
@@ -1147,14 +1148,14 @@ private fun DockPanelActionsMenu(
         }
         val inSheet = panel.placement.sheet
         if (!inSheet) {
-            DockMenuItem("Enlarge block", { onDismiss(); resize(dockResizeStep) }, enabled = canGrow)
-            DockMenuItem("Shrink block", { onDismiss(); resize(-dockResizeStep) }, enabled = canShrink)
+            DockMenuItem(str("dock.enlarge"), { onDismiss(); resize(dockResizeStep) }, enabled = canGrow)
+            DockMenuItem(str("dock.shrink"), { onDismiss(); resize(-dockResizeStep) }, enabled = canShrink)
             DockMenuItem(
-                if (panel.placement.pinned) "Unpin block" else "Pin block",
+                if (panel.placement.pinned) str("dock.unpin") else str("dock.pin"),
                 { onDismiss(); state.update { it.panelPinned(resolved, panel.id, !panel.placement.pinned) } },
                 leadingIcon = if (panel.placement.pinned) Icons.Outlined.PushPin else Icons.Filled.PushPin,
             )
-            if (resolved.allPinned()) DockMenuItem("Unpin all blocks", { onDismiss(); state.update { it.pinnedAll(resolved, false) } }, leadingIcon = Icons.Outlined.PushPin)
+            if (resolved.allPinned()) DockMenuItem(str("dock.unpin_all"), { onDismiss(); state.update { it.pinnedAll(resolved, false) } }, leadingIcon = Icons.Outlined.PushPin)
         }
         HorizontalDivider()
         if (panel.spec.policy.movable) DockSide.entries.filter { it in panel.spec.policy.allowedSides }.forEach { side ->
@@ -1166,7 +1167,7 @@ private fun DockPanelActionsMenu(
             )
         }
         if (panel.spec.policy.canSheet) DockMenuItem(
-            "In slide-out panel",
+            str("dock.in_sheet"),
             {
                 onDismiss()
                 if (!inSheet) {
@@ -1178,28 +1179,28 @@ private fun DockPanelActionsMenu(
         )
         HorizontalDivider()
         when {
-            floating -> DockMenuItem("Dock back", { onDismiss(); state.update { it.docked(resolved, panel.id, panel.placement.side) } }, enabled = resolved.hasRoomOn(panel.placement.side, panel.id))
+            floating -> DockMenuItem(str("dock.dock_back"), { onDismiss(); state.update { it.docked(resolved, panel.id, panel.placement.side) } }, enabled = resolved.hasRoomOn(panel.placement.side, panel.id))
             inSheet -> DockMenuItem(
-                if (state.sheetPanel == panel.id) "Slide in" else "Slide out",
+                if (state.sheetPanel == panel.id) str("dock.slide_in") else str("dock.slide_out"),
                 { onDismiss(); state.sheetPanel = panel.id.takeUnless { it == state.sheetPanel } },
             )
             else -> {
                 if (panel.spec.policy.closable) DockMenuItem(
-                    if (panel.placement.hidden) "Show block" else "Hide to rail",
+                    if (panel.placement.hidden) str("dock.show") else str("dock.hide"),
                     { onDismiss(); state.update { it.visibilityToggled(resolved, panel.id) } },
                 )
                 if (panel.spec.policy.movable && panel.spec.policy.floatable) DockMenuItem(
-                    "Detach to window",
+                    str("dock.detach"),
                     { onDismiss(); state.update { it.floated(resolved, panel.id, panel.placement.x, panel.placement.y) } },
                     leadingIcon = Icons.AutoMirrored.Filled.OpenInNew,
                 )
                 DockMenuItem(
-                    if (state.layout.isCollapsed(panel.placement.side)) "Expand edge" else "Collapse edge",
+                    if (state.layout.isCollapsed(panel.placement.side)) str("dock.expand_edge") else str("dock.collapse_edge"),
                     { onDismiss(); state.update { it.collapseToggled(panel.placement.side) } },
                 )
             }
         }
-        DockMenuItem("Reset layout", { onDismiss(); state.reset() })
+        DockMenuItem(str("dock.reset"), { onDismiss(); state.reset() })
     }
 }
 
@@ -1294,7 +1295,7 @@ private fun DockFloatingWindow(
                     CompositionLocalProvider(LocalDockPanelActions provides dockPanelActions(panel, resolved, state)) { bar() }
                 }
                 DockPanelMenu(panel, resolved, state, floating = true)
-                if (!place.pinned) DockBarAction(Icons.Filled.Close, "Dock back", enabled = resolved.hasRoomOn(place.side, panel.id)) {
+                if (!place.pinned) DockBarAction(Icons.Filled.Close, str("dock.dock_back"), enabled = resolved.hasRoomOn(place.side, panel.id)) {
                     state.update { it.docked(resolved, panel.id, place.side) }
                 }
             }
@@ -1331,7 +1332,7 @@ private fun DockFloatingWindow(
                         },
                     contentAlignment = Alignment.Center,
                 ) {
-                    Icon(Icons.Filled.OpenInFull, "Resize window", Modifier.size(11.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Icon(Icons.Filled.OpenInFull, str("dock.resize_window"), Modifier.size(11.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
             }
         }

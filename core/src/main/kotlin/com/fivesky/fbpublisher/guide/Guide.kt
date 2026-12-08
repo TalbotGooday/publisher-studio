@@ -1,17 +1,31 @@
 package com.fivesky.fbpublisher.guide
 
-/** In-app tutorials. To add one: put a Markdown file into resources/guides and list it here. */
-enum class Guide(val title: String, private val file: String) {
-    FIREBASE("Get started with Firebase", "firebase.md"),
-    VARIANTS("Flavors and several apps", "variants.md"),
-    SIGNING("Sign release builds", "signing.md"),
-    GOOGLE_PLAY("Publish to Google Play", "google-play.md"),
-    WEBHOOKS("Webhooks", "webhooks.md"),
-    TROUBLESHOOTING("Fix common problems", "troubleshooting.md");
+import com.fivesky.fbpublisher.i18n.str
+import com.fivesky.fbpublisher.i18n.stringsLocale
+import java.util.concurrent.ConcurrentHashMap
 
-    val blocks: List<MdBlock> by lazy {
-        Markdown.parse(Guide::class.java.getResource("/guides/$file")!!.readText())
-    }
+/**
+ * In-app tutorials. To add one: put a Markdown file into resources/guides and list it here.
+ * Translations go to resources/guides/<language>/ under the same file name.
+ */
+enum class Guide(private val text: () -> String, private val file: String) {
+    FIREBASE({ str("guide.firebase") }, "firebase.md"),
+    VARIANTS({ str("guide.variants") }, "variants.md"),
+    SIGNING({ str("guide.signing") }, "signing.md"),
+    GOOGLE_PLAY({ str("guide.google_play") }, "google-play.md"),
+    WEBHOOKS({ str("guide.webhooks") }, "webhooks.md"),
+    TROUBLESHOOTING({ str("guide.troubleshooting") }, "troubleshooting.md");
+
+    val title: String get() = text()
+
+    private val parsed = ConcurrentHashMap<String, List<MdBlock>>()
+
+    /** The tutorial in the current language, or in English when it isn't translated. */
+    val blocks: List<MdBlock>
+        get() = parsed.getOrPut(stringsLocale.language) {
+            val translated = Guide::class.java.getResource("/guides/${stringsLocale.language}/$file")
+            Markdown.parse((translated ?: Guide::class.java.getResource("/guides/$file")!!).readText())
+        }
 }
 
 /** A run of text with one style. */

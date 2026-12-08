@@ -1,5 +1,6 @@
 package com.fivesky.fbpublisher.build
 
+import com.fivesky.fbpublisher.i18n.str
 import com.fivesky.fbpublisher.model.Project
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -38,7 +39,7 @@ object Groups {
     /** Fetch the groups of the Firebase project [appId] belongs to. */
     suspend fun list(appId: String): Result<List<TesterGroup>> = withContext(Dispatchers.IO) {
         val number = projectNumber(appId)
-            ?: return@withContext Result.failure(IllegalArgumentException("Set a Firebase App ID first"))
+            ?: return@withContext Result.failure(IllegalArgumentException(str("groups.no_app_id")))
         runCatching {
             val pb = ProcessBuilder(
                 Runner.firebaseBinary(), "appdistribution:groups:list",
@@ -52,7 +53,7 @@ object Groups {
             process.waitFor()
             val root = Json.parseToJsonElement(out).jsonObject
             if (root["status"]?.jsonPrimitive?.contentOrNull != "success") {
-                error(root["error"]?.jsonPrimitive?.contentOrNull ?: "firebase CLI returned an error")
+                error(root["error"]?.jsonPrimitive?.contentOrNull ?: str("groups.cli_error"))
             }
             root["result"]?.jsonObject?.get("groups")?.jsonArray.orEmpty().map { el ->
                 val o = el.jsonObject

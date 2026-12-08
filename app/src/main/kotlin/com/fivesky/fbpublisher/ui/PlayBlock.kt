@@ -1,5 +1,6 @@
 package com.fivesky.fbpublisher.ui
 
+import com.fivesky.fbpublisher.i18n.str
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -42,10 +43,10 @@ internal fun PlayBlock(
     onChange: (Project) -> Unit,
 ) = Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()), Arrangement.spacedBy(10.dp)) {
     Field(
-        "Service account key (JSON)", project.playKeyPath, enabled = !running, placeholder = "Choose the key file",
+        str("play.key"), project.playKeyPath, enabled = !running, placeholder = str("play.key_hint"),
         trailing = {
-            DockBarAction(Icons.Default.FolderOpen, "Choose key…", enabled = !running) {
-                chooseFile("Choose service account key", project.playKeyPath.substringBeforeLast('/', ""), setOf("json"))
+            DockBarAction(Icons.Default.FolderOpen, str("play.key_button"), enabled = !running) {
+                chooseFile(str("play.key_dialog"), project.playKeyPath.substringBeforeLast('/', ""), setOf("json"))
                     ?.let { onChange(project.copy(playKeyPath = it.path)) }
             }
         },
@@ -59,25 +60,25 @@ internal fun PlayBlock(
 
     val scope = rememberCoroutineScope()
     // Keyed state: a reply for another project or key lands in discarded state.
-    var tracks by remember(project.id, project.playKeyPath, project.playPackageName) { mutableStateOf(emptyList<String>()) }
-    var status by remember(project.id, project.playKeyPath, project.playPackageName) { mutableStateOf("") }
-    var checking by remember(project.id, project.playKeyPath, project.playPackageName) { mutableStateOf(false) }
+    var tracks by remember(project.id, project.playKeyPath, project.playPackageName, appLanguage) { mutableStateOf(emptyList<String>()) }
+    var status by remember(project.id, project.playKeyPath, project.playPackageName, appLanguage) { mutableStateOf("") }
+    var checking by remember(project.id, project.playKeyPath, project.playPackageName, appLanguage) { mutableStateOf(false) }
 
-    Field("Package name in Google Play", project.playPackage, enabled = !running, mono = true, placeholder = project.currentApp.ifBlank { "com.example.app" }) {
+    Field(str("play.package"), project.playPackage, enabled = !running, mono = true, placeholder = project.currentApp.ifBlank { "com.example.app" }) {
         onChange(project.copy(playPackage = it))
     }
     Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.Bottom) {
-        DropdownField("Track", project.playTrack, !running, Modifier.weight(1f)) { dismiss ->
+        DropdownField(str("play.track"), project.playTrack, !running, Modifier.weight(1f)) { dismiss ->
             (Play.DEFAULT_TRACKS + tracks + project.playTrack).distinct().forEach { t ->
                 MenuItem(t) { onChange(project.copy(playTrack = t)); dismiss() }
             }
         }
-        TextAction("Check access", Icons.Default.VerifiedUser, enabled = !checking && !running) {
+        TextAction(str("play.check"), Icons.Default.VerifiedUser, enabled = !checking && !running) {
             checking = true
-            status = "Checking…"
+            status = str("common.checking")
             scope.launch {
                 Play().tracks(project)
-                    .onSuccess { tracks = it; status = "Access works. Tracks: ${it.joinToString()}" }
+                    .onSuccess { tracks = it; status = str("play.access_ok", it.joinToString()) }
                     .onFailure { status = it.message ?: it.toString() }
                 checking = false
             }
@@ -85,15 +86,15 @@ internal fun PlayBlock(
     }
     if (status.isNotEmpty()) LinkedText(status)
     Field(
-        "What's new (${project.playNotes.trim().length}/${Play.MAX_NOTES}, shown in the store)", project.playNotes,
+        str("play.notes", project.playNotes.trim().length, Play.MAX_NOTES), project.playNotes,
         singleLine = false, minLines = 3, enabled = !running,
     ) { onChange(project.copy(playNotes = it)) }
     Row(verticalAlignment = Alignment.CenterVertically) {
         Checkbox(project.playDraft, { onChange(project.copy(playDraft = it)) }, enabled = !running)
-        Text("Create as draft", style = MaterialTheme.typography.bodyMedium)
+        Text(str("play.draft"), style = MaterialTheme.typography.bodyMedium)
     }
     Text(
-        project.bundleTask?.let { "Builds $it" } ?: "The Gradle task must be assemble… or bundle…",
+        project.bundleTask?.let { str("play.builds", it) } ?: str("play.bad_task"),
         style = MaterialTheme.typography.bodySmall,
         color = MaterialTheme.colorScheme.onSurfaceVariant,
     )
@@ -103,11 +104,11 @@ internal fun PlayBlock(
 @Composable
 internal fun ProductionDialog(project: Project, onPublish: (rollout: Boolean) -> Unit, onDismiss: () -> Unit) = AlertDialog(
     onDismissRequest = onDismiss,
-    title = { Text("Release to production?") },
-    text = { Text("${project.playPackageName} will be rolled out to all users. With a draft you can review it in Play Console first.") },
+    title = { Text(str("play.production_title")) },
+    text = { Text(str("play.production_text", project.playPackageName)) },
     confirmButton = {
-        TextButton(onClick = { onDismiss(); onPublish(true) }) { Text("Roll out to everyone", color = MaterialTheme.colorScheme.error) }
-        Button(onClick = { onDismiss(); onPublish(false) }) { Text("Create draft") }
+        TextButton(onClick = { onDismiss(); onPublish(true) }) { Text(str("play.roll_out"), color = MaterialTheme.colorScheme.error) }
+        Button(onClick = { onDismiss(); onPublish(false) }) { Text(str("play.create_draft")) }
     },
-    dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
+    dismissButton = { TextButton(onClick = onDismiss) { Text(str("common.cancel")) } },
 )

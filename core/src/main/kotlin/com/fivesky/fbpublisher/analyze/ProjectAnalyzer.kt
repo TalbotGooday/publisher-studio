@@ -1,5 +1,6 @@
 package com.fivesky.fbpublisher.analyze
 
+import com.fivesky.fbpublisher.i18n.str
 import com.fivesky.fbpublisher.model.Project
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.contentOrNull
@@ -22,28 +23,26 @@ object ProjectAnalyzer {
 
     fun analyze(folder: File): Result {
         if (!folder.isDirectory) {
-            return Result(emptyList(), listOf("• ${folder.name}: not a folder, skipped"))
+            return Result(emptyList(), listOf(str("analyze.not_folder", folder.name)))
         }
         val messages = mutableListOf<String>()
         val name = folder.name
 
         val gsFiles = findAllGoogleServices(folder)
         if (gsFiles.isEmpty()) {
-            messages += "• $name: no google-services.json found — added with empty Firebase App ID"
+            messages += str("analyze.no_json", name)
             return Result(listOf(Project(name = name, path = folder.absolutePath)), messages)
         }
-        messages += "• $name: using " + gsFiles.joinToString { it.relativeTo(folder).path }
+        messages += str("analyze.using", name, gsFiles.joinToString { it.relativeTo(folder).path })
 
         val clients = gsFiles.flatMap(::parseClients).distinctBy { it.appId }
         if (clients.isEmpty()) {
-            messages += "  no Android apps in google-services.json — added with empty App ID"
+            messages += "  " + str("analyze.no_apps")
             return Result(listOf(Project(name = name, path = folder.absolutePath)), messages)
         }
 
         val flavors = flavorsOf(gsFiles)
-        if (flavors.isNotEmpty()) messages += "  flavors: " + flavors.joinToString {
-            it.name + (if (it.appId != null) " (${it.appId})" else "")
-        }
+        if (flavors.isNotEmpty()) messages += "  " + str("analyze.flavors", flavors.joinToString { it.name + (if (it.appId != null) " (${it.appId})" else "") })
 
         // One project per folder; the Firebase apps become a picker inside it.
         val project = Project(
@@ -55,7 +54,7 @@ object ProjectAnalyzer {
             flavorAppIds = flavors.mapNotNull { f -> f.appId?.let { f.name to it } }.toMap(),
             flavorGroups = flavors.mapNotNull { f -> f.groups?.let { f.name to it } }.toMap(),
         )
-        messages += "  detected ${clients.size} Firebase app(s): " + clients.joinToString { it.packageName ?: it.appId }
+        messages += "  " + str("analyze.detected", clients.size, clients.joinToString { it.packageName ?: it.appId })
         return Result(listOf(project), messages)
     }
 

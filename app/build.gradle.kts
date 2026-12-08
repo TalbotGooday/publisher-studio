@@ -25,6 +25,7 @@ compose.desktop {
         mainClass = "com.fivesky.fbpublisher.MainKt"
         nativeDistributions {
             modules("java.net.http", "jdk.crypto.ec") // webhooks: HttpClient + HTTPS
+            modules("jdk.localedata") // month names in languages other than English
             targetFormats(TargetFormat.Deb, TargetFormat.AppImage)
             packageName = "firebase-publisher"
             packageVersion = "1.0.0"

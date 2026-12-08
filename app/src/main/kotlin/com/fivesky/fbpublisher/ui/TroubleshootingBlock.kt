@@ -1,5 +1,6 @@
 package com.fivesky.fbpublisher.ui
 
+import com.fivesky.fbpublisher.i18n.str
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
@@ -47,24 +48,24 @@ internal fun TroubleshootingBlock(
     onCancel: () -> Unit,
 ) = Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()), Arrangement.spacedBy(8.dp)) {
     val scope = rememberCoroutineScope()
-    var checks by remember(project.id) { mutableStateOf(emptyList<Check>()) }
-    var checking by remember(project.id) { mutableStateOf(false) }
+    var checks by remember(project.id, appLanguage) { mutableStateOf(emptyList<Check>()) }
+    var checking by remember(project.id, appLanguage) { mutableStateOf(false) }
 
     FlowRow(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-        TextAction(if (checking) "Checking…" else "Check setup", Icons.Default.FactCheck, enabled = !checking) {
+        TextAction(if (checking) str("common.checking") else str("fix.check"), Icons.Default.FactCheck, enabled = !checking) {
             checking = true
             scope.launch {
                 try { checks = Doctor.check(project) } finally { checking = false }
             }
         }
-        FixAction("Clean", Icons.Default.CleaningServices, activeAction == RunAction.CLEAN, running, onClean, onCancel)
-        FixAction("Restart adb", Icons.Default.RestartAlt, activeAction == RunAction.RESTART_ADB, running, onRestartAdb, onCancel)
+        FixAction(str("fix.clean"), Icons.Default.CleaningServices, activeAction == RunAction.CLEAN, running, onClean, onCancel)
+        FixAction(str("fix.restart_adb"), Icons.Default.RestartAlt, activeAction == RunAction.RESTART_ADB, running, onRestartAdb, onCancel)
     }
     checks.forEach { c ->
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Icon(
                 if (c.ok) Icons.Default.CheckCircle else Icons.Default.ErrorOutline,
-                contentDescription = if (c.ok) "OK" else "Needs attention",
+                contentDescription = if (c.ok) str("check.ok") else str("check.attention"),
                 Modifier.size(16.dp),
                 tint = if (c.ok) Color(0xFF6BD98A) else Color(0xFFFFB86B),
             )
@@ -79,4 +80,4 @@ internal fun TroubleshootingBlock(
 /** Starts a fix; while it runs the same button cancels it. */
 @Composable
 private fun FixAction(label: String, icon: androidx.compose.ui.graphics.vector.ImageVector, active: Boolean, running: Boolean, onRun: () -> Unit, onCancel: () -> Unit) =
-    TextAction(if (active) "Cancel $label" else label, icon, enabled = active || !running, onClick = if (active) onCancel else onRun)
+    TextAction(if (active) str("action.cancel_running", label) else label, icon, enabled = active || !running, onClick = if (active) onCancel else onRun)

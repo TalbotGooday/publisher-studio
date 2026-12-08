@@ -1,5 +1,6 @@
 package com.fivesky.fbpublisher.ui
 
+import com.fivesky.fbpublisher.i18n.str
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -62,7 +63,7 @@ import java.time.Instant
 import java.time.Year
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
-import java.util.Locale
+import com.fivesky.fbpublisher.i18n.stringsLocale
 import androidx.compose.material.icons.automirrored.filled.ArrowRight
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
@@ -145,6 +146,7 @@ import com.fivesky.fbpublisher.build.TesterGroup
 import androidx.compose.material.icons.filled.FolderOpen
 import androidx.compose.material.icons.filled.Save
 import androidx.compose.material.icons.filled.Terminal
+import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material.icons.filled.Webhook
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.HorizontalDivider
@@ -178,7 +180,7 @@ enum class RunAction { BUILD, CLEAN, DISTRIBUTE, LAUNCH, DISTRIBUTE_EXISTING, PL
 /** Dockable blocks of the main window; [value] is the persisted id — don't rename. */
 private enum class Block(override val value: String) : DockPanelId {
     PROJECTS("projects"), SETTINGS("settings"), BUILD("build"), RELEASES("releases"), WEBHOOKS("webhooks"), OUTPUT("output"),
-    PLAY("play"), GUIDES("guides"), TROUBLESHOOTING("troubleshooting"),
+    PLAY("play"), GUIDES("guides"), TROUBLESHOOTING("troubleshooting"), APP_SETTINGS("app-settings"),
 }
 
 /** First-run layout: projects full-height on the left, build + Google Play in the center, settings + published builds + webhooks on the right, log + troubleshooting below. */
@@ -235,7 +237,7 @@ fun App() = MaterialTheme(colorScheme = darkColorScheme()) {
                 if (System.getProperty("os.name") == "Linux") ProcessBuilder("xdg-open", p.path)
                     .redirectErrorStream(true).redirectOutput(ProcessBuilder.Redirect.DISCARD).start()
                 else Desktop.getDesktop().open(File(p.path))
-            }.onFailure { logChannel.trySend(LogLine.Failure("Couldn't open ${p.path}: ${it.message}")) }
+            }.onFailure { logChannel.trySend(LogLine.Failure(str("open_failed", p.path, it.message))) }
         }
     }
 
@@ -248,7 +250,7 @@ fun App() = MaterialTheme(colorScheme = darkColorScheme()) {
             draft = projects.getOrNull(idx.coerceAtMost(projects.lastIndex))
             selectedId = draft?.id
         }
-        logChannel.trySend(LogLine.Info("Removed project: ${p.name.ifBlank { "(unnamed)" }}"))
+        logChannel.trySend(LogLine.Info(str("project.removed", p.name.ifBlank { str("project.unnamed") })))
     }
 
     fun run(which: RunAction, action: suspend (Project, (LogLine) -> Unit) -> Boolean) {
@@ -262,7 +264,7 @@ fun App() = MaterialTheme(colorScheme = darkColorScheme()) {
                 val ok = action(d) { line -> logChannel.trySend(line) }
                 if (ok && (which == RunAction.DISTRIBUTE || which == RunAction.DISTRIBUTE_EXISTING)) releasesTick++
             } catch (c: CancellationException) {
-                logChannel.trySend(LogLine.Failure("Cancelled"))
+                logChannel.trySend(LogLine.Failure(str("cancelled")))
                 throw c
             } finally {
                 activeAction = null
@@ -276,14 +278,14 @@ fun App() = MaterialTheme(colorScheme = darkColorScheme()) {
     // Analyze dropped folders and add project configs (Firebase App ID from google-services.json).
     fun addFromFolders(files: List<File>) {
         log.clear()
-        logChannel.trySend(LogLine.Info("Analyzing ${files.size} dropped item(s)…"))
+        logChannel.trySend(LogLine.Info(str("drop.analyzing", files.size)))
         val added = mutableListOf<Project>()
         for (f in files) {
             val result = ProjectAnalyzer.analyze(f)
             result.messages.forEach { logChannel.trySend(LogLine.Out(it)) }
             for (p in result.projects) {
                 if (projects.any { it.path == p.path }) {
-                    logChannel.trySend(LogLine.Info("  already in list: ${p.name}"))
+                    logChannel.trySend(LogLine.Info("  " + str("drop.already", p.name)))
                 } else {
                     projects.add(p)
                     added += p
@@ -293,9 +295,9 @@ fun App() = MaterialTheme(colorScheme = darkColorScheme()) {
         if (added.isNotEmpty()) {
             persist()
             select(added.last())
-            logChannel.trySend(LogLine.Success("Added ${added.size} project(s) — review and Save"))
+            logChannel.trySend(LogLine.Success(str("drop.added", added.size)))
         } else {
-            logChannel.trySend(LogLine.Info("Nothing new added"))
+            logChannel.trySend(LogLine.Info(str("drop.nothing")))
         }
     }
 
@@ -305,11 +307,11 @@ fun App() = MaterialTheme(colorScheme = darkColorScheme()) {
         saveDraft()
         val fl = ProjectAnalyzer.flavorsForProject(File(d.path))
         if (fresh.firebaseApps.isNotEmpty()) {
-            logChannel.trySend(LogLine.Info("Firebase apps: " + fresh.firebaseApps.keys.joinToString()))
+            logChannel.trySend(LogLine.Info(str("scan.firebase_apps", fresh.firebaseApps.keys.joinToString())))
         }
         logChannel.trySend(
-            if (fl.isEmpty()) LogLine.Info("No product flavors found in ${d.path}")
-            else LogLine.Success("Flavors: " + fl.joinToString { f -> f.name + (f.appId?.let { " ($it)" } ?: "") }),
+            if (fl.isEmpty()) LogLine.Info(str("scan.no_flavors", d.path))
+            else LogLine.Success(str("scan.flavors", fl.joinToString { f -> f.name + (f.appId?.let { " ($it)" } ?: "") })),
         )
     }
 
@@ -336,7 +338,7 @@ fun App() = MaterialTheme(colorScheme = darkColorScheme()) {
     val withDraft: @Composable (@Composable (Project) -> Unit) -> Unit = { body ->
         val d = draft
         if (d == null) Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-            Text("Select a project", color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Text(str("project.select"), color = MaterialTheme.colorScheme.onSurfaceVariant)
         } else body(d)
     }
     val clipboard = LocalClipboardManager.current
@@ -350,32 +352,32 @@ fun App() = MaterialTheme(colorScheme = darkColorScheme()) {
 
     blocks = listOf(
         DockPanelSpec(
-            Block.PROJECTS, "Projects", DockSide.LEFT, Icons.Default.FolderOpen,
+            Block.PROJECTS, str("block.projects"), DockSide.LEFT, Icons.Default.FolderOpen,
             toolbar = {
                 Button(
-                    onClick = { Project(name = "New project").also { projects.add(it); persist(); select(it) } },
+                    onClick = { Project(name = str("project.new")).also { projects.add(it); persist(); select(it) } },
                     modifier = Modifier.height(24.dp),
                     shape = MaterialTheme.shapes.extraSmall,
                     contentPadding = PaddingValues(horizontal = 8.dp),
                 ) {
                     Icon(Icons.Default.Add, contentDescription = null, Modifier.size(14.dp))
                     Spacer(Modifier.width(4.dp))
-                    Text("Add project", style = MaterialTheme.typography.labelMedium, maxLines = 1)
+                    Text(str("project.add"), style = MaterialTheme.typography.labelMedium, maxLines = 1)
                 }
             },
         ) {
             ProjectList(projects, selectedId, enabled = !running, onSelect = ::select, onOpen = ::openFolder, onDelete = { pendingDelete = it }, onSetup = { openGuide(Guide.FIREBASE) })
         },
         DockPanelSpec(
-            Block.BUILD, "Build, Launch & Firebase", DockSide.CENTER, Icons.Default.Build,
+            Block.BUILD, str("block.build"), DockSide.CENTER, Icons.Default.Build,
             toolbar = {
                 val hasDraft = draft != null
-                DockBarAction(Icons.AutoMirrored.Filled.HelpOutline, "Firebase guide") { openGuide(Guide.FIREBASE) }
-                RunHeaderAction("Build", Icons.Default.Build, RunAction.BUILD, activeAction, hasDraft, { run(RunAction.BUILD, Runner::build) }) { runJob?.cancel() }
-                RunHeaderAction("Build & Launch", Icons.Default.PhoneAndroid, RunAction.LAUNCH, activeAction, hasDraft, { run(RunAction.LAUNCH, Runner::buildAndLaunch) }) { runJob?.cancel() }
-                RunHeaderAction("Build & Distribute", Icons.Default.PlayArrow, RunAction.DISTRIBUTE, activeAction, hasDraft, { run(RunAction.DISTRIBUTE, Runner::buildAndDistribute) }) { runJob?.cancel() }
-                RunHeaderAction("Distribute last APK", Icons.Default.CloudUpload, RunAction.DISTRIBUTE_EXISTING, activeAction, hasDraft, { run(RunAction.DISTRIBUTE_EXISTING, Runner::distributeExisting) }) { runJob?.cancel() }
-                DockBarAction(Icons.Default.Save, "Save project", enabled = hasDraft && !running) { saveDraft() }
+                DockBarAction(Icons.AutoMirrored.Filled.HelpOutline, str("guide.open_firebase")) { openGuide(Guide.FIREBASE) }
+                RunHeaderAction(str("action.build"), Icons.Default.Build, RunAction.BUILD, activeAction, hasDraft, { run(RunAction.BUILD, Runner::build) }) { runJob?.cancel() }
+                RunHeaderAction(str("action.launch"), Icons.Default.PhoneAndroid, RunAction.LAUNCH, activeAction, hasDraft, { run(RunAction.LAUNCH, Runner::buildAndLaunch) }) { runJob?.cancel() }
+                RunHeaderAction(str("action.distribute"), Icons.Default.PlayArrow, RunAction.DISTRIBUTE, activeAction, hasDraft, { run(RunAction.DISTRIBUTE, Runner::buildAndDistribute) }) { runJob?.cancel() }
+                RunHeaderAction(str("action.distribute_last"), Icons.Default.CloudUpload, RunAction.DISTRIBUTE_EXISTING, activeAction, hasDraft, { run(RunAction.DISTRIBUTE_EXISTING, Runner::distributeExisting) }) { runJob?.cancel() }
+                DockBarAction(Icons.Default.Save, str("project.save"), enabled = hasDraft && !running) { saveDraft() }
             },
         ) {
             // First run: nothing to configure yet, so explain how to start.
@@ -385,38 +387,39 @@ fun App() = MaterialTheme(colorScheme = darkColorScheme()) {
             }
         },
         DockPanelSpec(
-            Block.SETTINGS, "Project Settings", DockSide.RIGHT, Icons.Default.Settings,
-            toolbar = { DockBarAction(Icons.Default.Save, "Save project", enabled = draft != null && !running) { saveDraft() } },
+            Block.SETTINGS, str("block.settings"), DockSide.RIGHT, Icons.Default.Settings,
+            toolbar = { DockBarAction(Icons.Default.Save, str("project.save"), enabled = draft != null && !running) { saveDraft() } },
         ) {
             withDraft { d -> SettingsBlock(d, onChange) }
         },
         DockPanelSpec(
-            Block.RELEASES, "Published builds", DockSide.RIGHT, Icons.Default.History, weight = 1.4f,
-            toolbar = { TextAction("Refresh", Icons.Default.Refresh, enabled = draft != null) { releasesTick++ } },
+            Block.RELEASES, str("block.releases"), DockSide.RIGHT, Icons.Default.History, weight = 1.4f,
+            toolbar = { TextAction(str("common.refresh"), Icons.Default.Refresh, enabled = draft != null) { releasesTick++ } },
         ) {
             withDraft { d -> ReleasesBlock(d.firebaseAppId, releasesTick) }
         },
         DockPanelSpec(
             Block.PLAY, "Google Play", DockSide.CENTER, Icons.Default.Shop,
             toolbar = {
-                DockBarAction(Icons.AutoMirrored.Filled.HelpOutline, "Setup guide") { openGuide(Guide.GOOGLE_PLAY) }
+                DockBarAction(Icons.AutoMirrored.Filled.HelpOutline, str("guide.open_setup")) { openGuide(Guide.GOOGLE_PLAY) }
                 RunHeaderAction(
-                    "Build & Publish", Icons.Default.Publish, RunAction.PLAY, activeAction,
+                    str("action.publish"), Icons.Default.Publish, RunAction.PLAY, activeAction,
                     enabled = draft?.let { it.playKeyPath.isNotBlank() && it.bundleTask != null } == true,
                     onRun = { draft?.let { if (isProductionTrack(it.playTrack) && !it.playDraft) confirmProduction = true else publish(false) } },
                 ) { runJob?.cancel() }
-                DockBarAction(Icons.Default.Save, "Save project", enabled = draft != null && !running) { saveDraft() }
+                DockBarAction(Icons.Default.Save, str("project.save"), enabled = draft != null && !running) { saveDraft() }
             },
         ) {
             withDraft { d -> PlayBlock(d, running, onChange) }
         },
         // Slides out at full height; can be docked from its menu.
-        DockPanelSpec(Block.GUIDES, "Guides", DockSide.RIGHT, Icons.AutoMirrored.Filled.HelpOutline, sheet = true) {
+        DockPanelSpec(Block.GUIDES, str("block.guides"), DockSide.RIGHT, Icons.AutoMirrored.Filled.HelpOutline, sheet = true) {
             GuidesBlock(guide) { guide = it }
         },
+        DockPanelSpec(Block.APP_SETTINGS, str("block.app_settings"), DockSide.RIGHT, Icons.Default.Tune, sheet = true) { AppSettingsBlock() },
         DockPanelSpec(
-            Block.WEBHOOKS, "Webhooks", DockSide.RIGHT, Icons.Default.Webhook,
-            toolbar = { DockBarAction(Icons.AutoMirrored.Filled.HelpOutline, "Webhooks guide") { openGuide(Guide.WEBHOOKS) } },
+            Block.WEBHOOKS, str("block.webhooks"), DockSide.RIGHT, Icons.Default.Webhook,
+            toolbar = { DockBarAction(Icons.AutoMirrored.Filled.HelpOutline, str("guide.open_webhooks")) { openGuide(Guide.WEBHOOKS) } },
         ) {
             withDraft { d ->
                 Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
@@ -426,17 +429,17 @@ fun App() = MaterialTheme(colorScheme = darkColorScheme()) {
             }
         },
         DockPanelSpec(
-            Block.OUTPUT, "Output", DockSide.BOTTOM, Icons.Default.Terminal,
+            Block.OUTPUT, str("block.output"), DockSide.BOTTOM, Icons.Default.Terminal,
             toolbar = {
-                DockBarAction(Icons.AutoMirrored.Filled.HelpOutline, "Troubleshooting") { dock.show(blocks.resolveDock(dock.layout), Block.TROUBLESHOOTING.value) }
-                DockBarAction(Icons.Default.ContentCopy, "Copy log", enabled = log.isNotEmpty()) {
+                DockBarAction(Icons.AutoMirrored.Filled.HelpOutline, str("block.troubleshooting")) { dock.show(blocks.resolveDock(dock.layout), Block.TROUBLESHOOTING.value) }
+                DockBarAction(Icons.Default.ContentCopy, str("log.copy"), enabled = log.isNotEmpty()) {
                     clipboard.setText(AnnotatedString(log.joinToString("\n") { it.text }))
                 }
-                TextAction("Clear", Icons.Default.Delete, enabled = log.isNotEmpty()) { log.clear() }
+                TextAction(str("common.clear"), Icons.Default.Delete, enabled = log.isNotEmpty()) { log.clear() }
             },
         ) { LogPane(log, Modifier.fillMaxSize()) },
         // Next to the log: that's where a failure shows up.
-        DockPanelSpec(Block.TROUBLESHOOTING, "Troubleshooting", DockSide.BOTTOM, Icons.Default.Healing, weight = .7f) {
+        DockPanelSpec(Block.TROUBLESHOOTING, str("block.troubleshooting"), DockSide.BOTTOM, Icons.Default.Healing, weight = .7f) {
             withDraft { d ->
                 TroubleshootingBlock(
                     d, running, activeAction,
@@ -462,7 +465,7 @@ fun App() = MaterialTheme(colorScheme = darkColorScheme()) {
                 state = dock,
             ) {
                 Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                    Text("Open a block from the left rail", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text(str("block.empty"), color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
             }
 
@@ -480,7 +483,7 @@ fun App() = MaterialTheme(colorScheme = darkColorScheme()) {
                         )
                         Spacer(Modifier.height(10.dp))
                         Text(
-                            "Drop Android project folder(s) here",
+                            str("drop.overlay"),
                             style = MaterialTheme.typography.titleMedium,
                             color = Color.White,
                         )
@@ -495,9 +498,9 @@ fun App() = MaterialTheme(colorScheme = darkColorScheme()) {
     pendingDelete?.let { p ->
         AlertDialog(
             onDismissRequest = { pendingDelete = null },
-            title = { Text("Remove project?") },
+            title = { Text(str("project.remove_title")) },
             text = {
-                Text("\"${p.name.ifBlank { "(unnamed)" }}\" will be removed from the app. Files in ${p.path.ifBlank { "the project folder" }} are not touched.")
+                Text(str("project.remove_text", p.name.ifBlank { str("project.unnamed") }, p.path.ifBlank { str("project.the_folder") }))
             },
             confirmButton = {
                 Button(
@@ -506,9 +509,9 @@ fun App() = MaterialTheme(colorScheme = darkColorScheme()) {
                         containerColor = MaterialTheme.colorScheme.error,
                         contentColor = MaterialTheme.colorScheme.onError,
                     ),
-                ) { Text("Remove") }
+                ) { Text(str("common.remove")) }
             },
-            dismissButton = { OutlinedButton(onClick = { pendingDelete = null }) { Text("Cancel") } },
+            dismissButton = { OutlinedButton(onClick = { pendingDelete = null }) { Text(str("common.cancel")) } },
         )
     }
 }
@@ -554,14 +557,14 @@ private fun ProjectRow(p: Project, selected: Boolean, enabled: Boolean, onSelect
         ProjectIcon(p, Modifier.padding(horizontal = 8.dp).size(28.dp))
         Column(Modifier.weight(1f).padding(vertical = 8.dp)) {
             Text(
-                p.name.ifBlank { "(unnamed)" },
+                p.name.ifBlank { str("project.unnamed") },
                 style = MaterialTheme.typography.bodyMedium,
                 fontWeight = FontWeight.Bold,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
             Text(
-                shortPath(p.path).ifBlank { "no path set" },
+                shortPath(p.path).ifBlank { str("project.no_path") },
                 style = MaterialTheme.typography.bodySmall,
                 color = colors.onSurfaceVariant,
                 maxLines = 1,
@@ -571,11 +574,11 @@ private fun ProjectRow(p: Project, selected: Boolean, enabled: Boolean, onSelect
         }
         Box {
             IconButton(onClick = { menu = true }, Modifier.size(28.dp)) {
-                Icon(Icons.Default.MoreVert, contentDescription = "Project menu", Modifier.size(18.dp))
+                Icon(Icons.Default.MoreVert, contentDescription = str("project.menu"), Modifier.size(18.dp))
             }
             DropdownMenu(menu, onDismissRequest = { menu = false }) {
-                MenuItem("Open in file manager", enabled = File(p.path).isDirectory) { menu = false; onOpen() }
-                MenuItem("Remove project…", enabled = enabled) { menu = false; onDelete() }
+                MenuItem(str("project.open"), enabled = File(p.path).isDirectory) { menu = false; onOpen() }
+                MenuItem(str("project.remove_menu"), enabled = enabled) { menu = false; onDelete() }
             }
         }
     }
@@ -629,7 +632,7 @@ private fun DropHint() {
         Alignment.CenterHorizontally,
     ) {
         Icon(Icons.Outlined.DriveFolderUpload, contentDescription = null, Modifier.size(28.dp), tint = MaterialTheme.colorScheme.primary)
-        Text("Drop a project folder here", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.primary, textAlign = TextAlign.Center)
+        Text(str("drop.hint"), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.primary, textAlign = TextAlign.Center)
     }
 }
 
@@ -640,14 +643,14 @@ private fun SettingsBlock(draft: Project, onChange: (Project) -> Unit) {
         Modifier.fillMaxSize().verticalScroll(rememberScrollState()),
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
-        Field("Name", draft.name) { onChange(draft.copy(name = it)) }
-        Field("Project path (folder with gradlew)", draft.path) { onChange(draft.copy(path = it)) }
+        Field(str("settings.name"), draft.name) { onChange(draft.copy(name = it)) }
+        Field(str("settings.path"), draft.path) { onChange(draft.copy(path = it)) }
         Field(
-            "App icon (png, webp)", draft.icon, placeholder = "app/src/main/res/mipmap-*/ic_launcher",
+            str("settings.icon"), draft.icon, placeholder = "app/src/main/res/mipmap-*/ic_launcher",
             leading = { ProjectIcon(draft, Modifier.padding(end = 8.dp).size(20.dp)) },
             trailing = {
-                DockBarAction(Icons.Default.FolderOpen, "Choose icon…") {
-                    chooseFile("Choose app icon", draft.iconFile()?.parent ?: draft.path, setOf("png", "webp", "jpg", "jpeg"))?.let { onChange(draft.copy(icon = draft.iconPath(it))) }
+                DockBarAction(Icons.Default.FolderOpen, str("settings.icon_button")) {
+                    chooseFile(str("settings.icon_dialog"), draft.iconFile()?.parent ?: draft.path, setOf("png", "webp", "jpg", "jpeg"))?.let { onChange(draft.copy(icon = draft.iconPath(it))) }
                 }
             },
         ) { onChange(draft.copy(icon = it)) }
@@ -661,22 +664,22 @@ private fun BuildBlock(draft: Project, enabled: Boolean, onChange: (Project) -> 
         Modifier.fillMaxSize().verticalScroll(rememberScrollState()),
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
-        SectionCard("Build configuration", {
-            TextAction("Rescan variants", Icons.Default.Refresh, enabled, onDetectFlavors)
-            DockBarAction(Icons.AutoMirrored.Filled.HelpOutline, "Flavors guide", onClick = onHelp)
+        SectionCard(str("build.configuration"), {
+            TextAction(str("build.rescan"), Icons.Default.Refresh, enabled, onDetectFlavors)
+            DockBarAction(Icons.AutoMirrored.Filled.HelpOutline, str("guide.open_flavors"), onClick = onHelp)
         }) {
             VariantPicker(draft, enabled, onChange)
-            Field("Gradle task", draft.gradleTask, mono = true, inline = true) { onChange(draft.copy(gradleTask = it)) }
+            Field(str("build.task"), draft.gradleTask, mono = true, inline = true) { onChange(draft.copy(gradleTask = it)) }
             AdvancedBuildOptions(draft, onChange)
         }
         SectionCard("Firebase App Distribution") {
             AppPicker(draft, enabled, onChange)
             HorizontalDivider()
             GroupsPicker(draft, enabled, onChange)
-            Field("Tester emails (optional, comma-separated)", draft.firebaseTesters) { onChange(draft.copy(firebaseTesters = it)) }
+            Field(str("firebase.testers"), draft.firebaseTesters) { onChange(draft.copy(firebaseTesters = it)) }
         }
-        SectionCard("Release notes") {
-            Field("", draft.releaseNotes, singleLine = false, minLines = 3, mono = true, description = "Release notes") {
+        SectionCard(str("releases.notes")) {
+            Field("", draft.releaseNotes, singleLine = false, minLines = 3, mono = true, description = str("releases.notes")) {
                 onChange(draft.copy(releaseNotes = it))
             }
         }
@@ -694,11 +697,11 @@ private fun AdvancedBuildOptions(project: Project, onChange: (Project) -> Unit) 
     ) {
         Icon(
             if (expanded) Icons.Default.ArrowDropDown else Icons.AutoMirrored.Filled.ArrowRight,
-            contentDescription = if (expanded) "Collapse" else "Expand",
+            contentDescription = if (expanded) str("common.collapse") else str("common.expand"),
         )
-        Text("Advanced build options", style = MaterialTheme.typography.titleSmall)
+        Text(str("build.advanced"), style = MaterialTheme.typography.titleSmall)
     }
-    if (expanded) Field("APK name filter (optional)", project.apkFilter) { onChange(project.copy(apkFilter = it)) }
+    if (expanded) Field(str("build.apk_filter"), project.apkFilter) { onChange(project.copy(apkFilter = it)) }
 }
 
 /** Releases already in App Distribution for [appId], newest first; a click opens one in the console. */
@@ -707,26 +710,26 @@ private fun ReleasesBlock(appId: String, tick: Int) {
     val scope = rememberCoroutineScope()
     val uriHandler = LocalUriHandler.current
     // Keyed state: a late reply for another app (or before a refresh) lands in discarded state.
-    var releases by remember(appId, tick) { mutableStateOf(emptyList<Release>()) }
-    var nextPage by remember(appId, tick) { mutableStateOf<String?>(null) }
-    var loading by remember(appId, tick) { mutableStateOf(false) }
-    var status by remember(appId, tick) { mutableStateOf("") }
+    var releases by remember(appId, tick, appLanguage) { mutableStateOf(emptyList<Release>()) }
+    var nextPage by remember(appId, tick, appLanguage) { mutableStateOf<String?>(null) }
+    var loading by remember(appId, tick, appLanguage) { mutableStateOf(false) }
+    var status by remember(appId, tick, appLanguage) { mutableStateOf("") }
 
     suspend fun load() {
         loading = true
-        status = "Loading…"
+        status = str("releases.loading")
         Releases.list(appId, pageSize = 10, pageToken = nextPage)
             .onSuccess {
                 releases = releases + it.releases
                 nextPage = it.nextPageToken
-                status = if (releases.isEmpty()) "Nothing published yet" else ""
+                status = if (releases.isEmpty()) str("releases.empty") else ""
             }
-            .onFailure { status = it.message ?: "Couldn't load releases" }
+            .onFailure { status = it.message ?: str("releases.failed") }
         loading = false
     }
 
-    LaunchedEffect(appId, tick) {
-        if (appId.isBlank()) { status = "No Firebase app selected"; return@LaunchedEffect }
+    LaunchedEffect(appId, tick, appLanguage) {
+        if (appId.isBlank()) { status = str("releases.no_app"); return@LaunchedEffect }
         delay(400) // the App ID field changes on every keystroke
         load()
     }
@@ -737,22 +740,22 @@ private fun ReleasesBlock(appId: String, tick: Int) {
 
     Column(Modifier.fillMaxSize(), Arrangement.spacedBy(6.dp)) {
         Field(
-            "", query, description = "Search builds", placeholder = "Search version or release notes",
+            "", query, description = str("releases.search"), placeholder = str("releases.search_hint"),
             leading = { Icon(Icons.Default.Search, contentDescription = null, Modifier.padding(end = 8.dp).size(18.dp)) },
         ) { query = it }
         Column(Modifier.background(MaterialTheme.colorScheme.surfaceContainer)) {
             HorizontalDivider()
             ReleaseRow(
-                version = { TableHeader("Version") },
-                notes = { TableHeader("Release notes") },
-                published = { TableHeader("Published") },
+                version = { TableHeader(str("releases.version")) },
+                notes = { TableHeader(str("releases.notes")) },
+                published = { TableHeader(str("releases.published")) },
             )
             HorizontalDivider()
         }
         LazyColumn(Modifier.weight(1f)) {
             items(shown) { r ->
                 ReleaseRow(
-                    Modifier.clickable(enabled = r.consoleUri.isNotBlank(), onClickLabel = "Open in Firebase console") { uriHandler.openUri(r.consoleUri) },
+                    Modifier.clickable(enabled = r.consoleUri.isNotBlank(), onClickLabel = str("releases.open")) { uriHandler.openUri(r.consoleUri) },
                     version = {
                         Text(r.version, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         Text("#${r.build}", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
@@ -763,14 +766,14 @@ private fun ReleasesBlock(appId: String, tick: Int) {
                 HorizontalDivider()
             }
             item {
-                val message = status.ifEmpty { if (shown.isEmpty() && releases.isNotEmpty()) "No matches in the loaded builds" else "" }
+                val message = status.ifEmpty { if (shown.isEmpty() && releases.isNotEmpty()) str("releases.no_matches") else "" }
                 if (message.isNotEmpty()) Text(message, Modifier.padding(6.dp), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 if (nextPage != null && !loading) OutlinedButton(
                     onClick = { scope.launch { load() } },
                     modifier = Modifier.padding(6.dp).height(controlHeight),
                     shape = MaterialTheme.shapes.extraSmall,
                     contentPadding = PaddingValues(horizontal = 16.dp),
-                ) { Text("Load more") }
+                ) { Text(str("common.load_more")) }
             }
         }
     }
@@ -792,12 +795,12 @@ private fun ReleaseRow(
 @Composable
 private fun TableHeader(text: String) = Text(text, style = MaterialTheme.typography.labelMedium, maxLines = 1)
 
-private val THIS_YEAR = DateTimeFormatter.ofPattern("MMM d · HH:mm", Locale.ENGLISH)
-private val OTHER_YEAR = DateTimeFormatter.ofPattern("MMM d, yyyy", Locale.ENGLISH)
+private val thisYear get() = DateTimeFormatter.ofPattern(str("date.this_year"), stringsLocale)
+private val otherYear get() = DateTimeFormatter.ofPattern(str("date.other_year"), stringsLocale)
 
 private fun publishedAt(rfc3339: String): String = runCatching {
     val t = Instant.parse(rfc3339).atZone(ZoneId.systemDefault())
-    (if (t.year == Year.now().value) THIS_YEAR else OTHER_YEAR).format(t)
+    (if (t.year == Year.now().value) thisYear else otherYear).format(t)
 }.getOrDefault(rfc3339)
 
 /** Header action of the Build block. While *this* action runs it turns into a red Cancel; while another runs it's disabled. */
@@ -812,11 +815,11 @@ private fun RunHeaderAction(
     onCancel: () -> Unit,
 ) {
     if (activeAction != thisAction) return DockBarAction(icon, label, enabled = enabled && activeAction == null, onClick = onRun)
-    DockTooltip("Cancel $label") {
+    DockTooltip(str("action.cancel_running", label)) {
         IconButton(onCancel, Modifier.size(24.dp)) {
             Box(contentAlignment = Alignment.Center) {
                 CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp, color = MaterialTheme.colorScheme.error)
-                Icon(Icons.Default.Stop, "Cancel $label", Modifier.size(10.dp), tint = MaterialTheme.colorScheme.error)
+                Icon(Icons.Default.Stop, str("action.cancel_running", label), Modifier.size(10.dp), tint = MaterialTheme.colorScheme.error)
             }
         }
     }
@@ -826,18 +829,18 @@ private fun RunHeaderAction(
 @Composable
 private fun VariantPicker(project: Project, enabled: Boolean, onChange: (Project) -> Unit) {
     val flavorLabel = when {
-        project.flavors.isEmpty() -> "none"
+        project.flavors.isEmpty() -> str("build.flavors_none")
         project.flavors.any { it.equals(project.currentFlavor, ignoreCase = true) } -> project.currentFlavor
-        else -> "select…"
+        else -> str("build.flavor_select")
     }
     Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-        DropdownField("Flavor", flavorLabel, enabled && project.flavors.isNotEmpty(), Modifier.weight(1f)) { dismiss ->
-            MenuItem("(no flavor)") { onChange(project.withVariant(flavor = "")); dismiss() }
+        DropdownField(str("build.flavor"), flavorLabel, enabled && project.flavors.isNotEmpty(), Modifier.weight(1f)) { dismiss ->
+            MenuItem(str("build.flavor_no")) { onChange(project.withVariant(flavor = "")); dismiss() }
             project.flavors.forEach { f ->
                 MenuItem(f) { onChange(project.withVariant(flavor = f)); dismiss() }
             }
         }
-        DropdownField("Build type", project.currentBuildType, enabled, Modifier.weight(1f)) { dismiss ->
+        DropdownField(str("build.type"), project.currentBuildType, enabled, Modifier.weight(1f)) { dismiss ->
             listOf("Release", "Debug").forEach { t -> MenuItem(t) { onChange(project.withVariant(type = t)); dismiss() } }
         }
     }
@@ -849,16 +852,16 @@ private fun AppPicker(project: Project, enabled: Boolean, onChange: (Project) ->
     val clipboard = LocalClipboardManager.current
     Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
         if (project.firebaseApps.isNotEmpty()) {
-            DropdownField("Application ID", project.currentApp.ifBlank { "custom" }, enabled, Modifier.weight(1f)) { dismiss ->
+            DropdownField(str("firebase.application_id"), project.currentApp.ifBlank { str("firebase.app_custom") }, enabled, Modifier.weight(1f)) { dismiss ->
                 project.firebaseApps.forEach { (pkg, id) ->
                     MenuItem(pkg) { onChange(project.copy(firebaseAppId = id)); dismiss() }
                 }
             }
         }
         Field(
-            "Firebase App ID", project.firebaseAppId, Modifier.weight(1f), mono = true,
+            str("firebase.app_id"), project.firebaseAppId, Modifier.weight(1f), mono = true,
             trailing = {
-                DockBarAction(Icons.Default.ContentCopy, "Copy App ID", enabled = project.firebaseAppId.isNotBlank()) {
+                DockBarAction(Icons.Default.ContentCopy, str("firebase.copy_app_id"), enabled = project.firebaseAppId.isNotBlank()) {
                     clipboard.setText(AnnotatedString(project.firebaseAppId))
                 }
             },
@@ -880,22 +883,22 @@ private fun GroupsPicker(project: Project, enabled: Boolean, onChange: (Project)
     val scope = rememberCoroutineScope()
     val appId = project.firebaseAppId
     var available by remember(appId) { mutableStateOf(groupCache[appId]) }
-    var status by remember(appId) { mutableStateOf("") }
-    var loading by remember(appId) { mutableStateOf(false) }
+    var status by remember(appId, appLanguage) { mutableStateOf("") }
+    var loading by remember(appId, appLanguage) { mutableStateOf(false) }
 
     fun load() {
         if (appId.isBlank() || loading) return
         loading = true
-        status = "loading…"
+        status = str("groups.loading")
         scope.launch {
             Groups.list(appId)
-                .onSuccess { groupCache[appId] = it; available = it; status = if (it.isEmpty()) "no groups in this Firebase project" else "" }
-                .onFailure { status = it.message ?: "couldn't load groups" }
+                .onSuccess { groupCache[appId] = it; available = it; status = if (it.isEmpty()) str("groups.empty") else "" }
+                .onFailure { status = it.message ?: str("groups.failed") }
             loading = false
         }
     }
 
-    LaunchedEffect(appId) { if (available == null) load() }
+    LaunchedEffect(appId, appLanguage) { if (available == null) load() }
 
     val selected = Groups.parse(project.firebaseGroups)
     // Manually typed groups that the fetch didn't return still get a chip, so nothing looks lost.
@@ -909,8 +912,8 @@ private fun GroupsPicker(project: Project, enabled: Boolean, onChange: (Project)
     }
 
     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        SectionHeader("Tester groups") {
-            TextAction("Refresh groups", Icons.Default.Refresh, enabled && !loading && appId.isNotBlank(), ::load)
+        SectionHeader(str("groups.title")) {
+            TextAction(str("groups.refresh"), Icons.Default.Refresh, enabled && !loading && appId.isNotBlank(), ::load)
         }
         if (status.isNotEmpty()) {
             Text(status, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -943,18 +946,18 @@ private fun GroupsPicker(project: Project, enabled: Boolean, onChange: (Project)
             }
         }
         val typed = manual
-        if (typed == null) TextAction("Add group manually", Icons.Default.Add, enabled) { manual = "" }
+        if (typed == null) TextAction(str("groups.add_manually"), Icons.Default.Add, enabled) { manual = "" }
         else Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
             Field(
-                "", typed, description = "Group alias",
+                "", typed, description = str("groups.alias"),
                 modifier = Modifier.weight(1f).onPreviewKeyEvent {
                     val enter = it.key == Key.Enter || it.key == Key.NumPadEnter
                     if (enter && it.type == KeyEventType.KeyDown && enabled) addManual()
                     enter
                 },
             ) { manual = it }
-            TextAction("Add", Icons.Default.Check, enabled, ::addManual)
-            TextAction("Cancel", Icons.Default.Close) { manual = null }
+            TextAction(str("common.add"), Icons.Default.Check, enabled, ::addManual)
+            TextAction(str("common.cancel"), Icons.Default.Close) { manual = null }
         }
     }
 }
@@ -968,7 +971,7 @@ private fun HooksEditor(project: Project, enabled: Boolean, onChange: (Project) 
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             OutlinedButton(onClick = { onChange(project.copy(hooks = project.hooks + Hook())) }, enabled = enabled) {
                 Icon(Icons.Default.Add, contentDescription = null)
-                Spacer(Modifier.width(4.dp)); Text("Add hook")
+                Spacer(Modifier.width(4.dp)); Text(str("hooks.add"))
             }
         }
         project.hooks.forEachIndexed { i, hook ->
@@ -980,13 +983,13 @@ private fun HooksEditor(project: Project, enabled: Boolean, onChange: (Project) 
                     }
                 }
                 IconButton(onClick = { onChange(project.copy(hooks = project.hooks.filterIndexed { j, _ -> j != i })) }, enabled = enabled) {
-                    Icon(Icons.Default.Delete, contentDescription = "Remove hook")
+                    Icon(Icons.Default.Delete, contentDescription = str("hooks.remove"))
                 }
             }
-            Field("URL (POST, JSON)", hook.url, enabled = enabled) { update(i, hook.copy(url = it)) }
-            Field("Headers (one per line, Name: value)", hook.headers, singleLine = false) { update(i, hook.copy(headers = it)) }
+            Field(str("hooks.url"), hook.url, enabled = enabled) { update(i, hook.copy(url = it)) }
+            Field(str("hooks.headers"), hook.headers, singleLine = false) { update(i, hook.copy(headers = it)) }
             Field(
-                "JSON body (optional — blank sends the default; {event} {project} {task} {appId} {message} {apk} {timestamp})",
+                str("hooks.body"),
                 hook.body,
                 singleLine = false,
             ) { update(i, hook.copy(body = it)) }
@@ -1048,7 +1051,7 @@ private fun LogPane(log: List<LogLine>, modifier: Modifier = Modifier) {
             if (!follow) FilledTonalIconButton(
                 onClick = { follow = true; scope.launch { if (log.isNotEmpty()) listState.scrollToItem(log.lastIndex) } },
                 modifier = Modifier.align(Alignment.BottomEnd).padding(end = 22.dp, bottom = 10.dp).size(32.dp),
-            ) { Icon(Icons.Default.ArrowDownward, contentDescription = "Scroll to end", Modifier.size(18.dp)) }
+            ) { Icon(Icons.Default.ArrowDownward, contentDescription = str("log.scroll_end"), Modifier.size(18.dp)) }
         }
     }
 }
@@ -1063,8 +1066,7 @@ private fun colorFor(line: LogLine): Color = when (line) {
 
 @Composable
 private fun FirebaseStatus(onSetup: () -> Unit) {
-    var status by remember { mutableStateOf("Checking firebase CLI…") }
-    var ok by remember { mutableStateOf(false) }
+    var version by remember { mutableStateOf("") }
     var checked by remember { mutableStateOf(false) }
     LaunchedEffect(Unit) {
         val result = runCatching {
@@ -1080,19 +1082,14 @@ private fun FirebaseStatus(onSetup: () -> Unit) {
             out.lineSequence().firstOrNull { it.isNotBlank() && it.first().isDigit() }
                 ?: out.lineSequence().firstOrNull().orEmpty()
         }.getOrElse { "" }
-        if (result.isNotBlank()) {
-            ok = true
-            status = "Firebase CLI $result"
-        } else {
-            ok = false
-            status = "Firebase CLI not found — run: npm i -g firebase-tools"
-        }
+        version = result
         checked = true
     }
+    val ok = version.isNotBlank()
     Text(
-        status,
+        if (!checked) str("cli.checking") else if (ok) "Firebase CLI $version" else str("cli.missing"),
         style = MaterialTheme.typography.bodySmall,
         color = if (ok) Color(0xFF6BD98A) else Color(0xFFFFB86B),
     )
-    if (checked && !ok) TextAction("Setup guide", Icons.AutoMirrored.Filled.HelpOutline, onClick = onSetup)
+    if (checked && !ok) TextAction(str("guide.open_setup"), Icons.AutoMirrored.Filled.HelpOutline, onClick = onSetup)
 }

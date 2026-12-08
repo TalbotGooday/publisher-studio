@@ -1,5 +1,6 @@
 package com.fivesky.fbpublisher.idea
 
+import com.fivesky.fbpublisher.i18n.str
 import com.fivesky.fbpublisher.build.Play
 import com.fivesky.fbpublisher.build.Runner
 import com.fivesky.fbpublisher.guide.Guide
@@ -34,13 +35,13 @@ import com.intellij.openapi.project.Project as IdeProject
 class PlayPanel(private val ide: IdeProject, private val service: FbpubService) {
 
     private val key = TextFieldWithBrowseButton().apply {
-        (textField as? JBTextField)?.emptyText?.text = "Choose the JSON key file"
+        (textField as? JBTextField)?.emptyText?.text = str("ide.play.key_hint")
         addActionListener { chooseKey() }
     }
     private val pkg = JBTextField()
     private val track = ComboBox<String>()
     private val notes = JBTextArea(4, 0).apply { lineWrap = true; wrapStyleWord = true }
-    private val draft = JBCheckBox("Create as draft")
+    private val draft = JBCheckBox(str("play.draft"))
     private val target = JBLabel()
 
     /** Result of Check Access: in the form rather than a dialog, so its links can be clicked and the text copied. */
@@ -51,15 +52,15 @@ class PlayPanel(private val ide: IdeProject, private val service: FbpubService) 
     private val shownId get() = shown?.id
 
     private val form = panel {
-        row("Project:") { cell(target) }
-        row("Service account key:") { cell(key).align(AlignX.FILL) }
-        row("Package name:") { cell(pkg).align(AlignX.FILL) }
-        row("Track:") {
+        row(str("ide.play.project")) { cell(target) }
+        row(str("ide.play.key")) { cell(key).align(AlignX.FILL) }
+        row(str("ide.play.package")) { cell(pkg).align(AlignX.FILL) }
+        row(str("ide.play.track")) {
             cell(track)
-            button("Check Access") { checkAccess() }
+            button(str("ide.play.check")) { checkAccess() }
         }
         row { cell(status).align(AlignX.FILL) }
-        row { label("What's new (up to ${Play.MAX_NOTES} characters, shown in the store):") }
+        row { label(str("ide.play.notes", Play.MAX_NOTES)) }
         row { cell(JBScrollPane(notes).apply { border = IdeBorderFactory.createBorder() }).align(AlignX.FILL) }
         row { cell(draft) }
     }.withBorder(JBUI.Borders.empty(8, 12))
@@ -100,7 +101,7 @@ class PlayPanel(private val ide: IdeProject, private val service: FbpubService) 
 
     private fun showTarget() {
         val p = service.target()
-        target.text = p?.let { "${it.name} · ${it.bundleTask ?: it.gradleTask}" } ?: "No project selected"
+        target.text = p?.let { "${it.name} · ${it.bundleTask ?: it.gradleTask}" } ?: str("ide.no_selection")
         pkg.emptyText.text = p?.copy(playPackage = "")?.playPackageName.orEmpty().ifBlank { "com.example.app" }
         guide.isVisible = key.text.isBlank()
         component.revalidate()
@@ -130,7 +131,7 @@ class PlayPanel(private val ide: IdeProject, private val service: FbpubService) 
 
     private fun chooseKey() {
         val file = FileChooser.chooseFile(
-            FileChooserDescriptorFactory.createSingleFileDescriptor("json").withTitle("Select Service Account Key"), ide, null,
+            FileChooserDescriptorFactory.createSingleFileDescriptor("json").withTitle(str("ide.play.key_dialog")), ide, null,
         ) ?: return
         key.text = file.path
         save()
@@ -146,14 +147,14 @@ class PlayPanel(private val ide: IdeProject, private val service: FbpubService) 
     private fun checkAccess() {
         save()
         val p = service.target() ?: return
-        showStatus("Checking…")
+        showStatus(str("common.checking"))
         service.loadTracks(p) { result ->
             ApplicationManager.getApplication().invokeLater({
                 if (shownId != p.id) return@invokeLater // another project is on screen now
                 result
                     .onSuccess {
                         fillTracks(it, track.selectedItem as? String ?: p.playTrack)
-                        showStatus("Access to ${p.playPackageName} works. Tracks: ${it.joinToString()}")
+                        showStatus(str("ide.play.access_ok", p.playPackageName, it.joinToString()))
                     }
                     .onFailure { showStatus(it.message ?: it.toString()) }
             }, ide.disposed)
@@ -164,18 +165,18 @@ class PlayPanel(private val ide: IdeProject, private val service: FbpubService) 
 
     fun publish() {
         save()
-        val p = service.target() ?: return Messages.showErrorDialog(ide, "Add a project in the Build, Launch & Firebase tab first.", "Google Play")
+        val p = service.target() ?: return Messages.showErrorDialog(ide, str("ide.play.add_first"), "Google Play")
         var rollout = false
         if (isProductionTrack(p.playTrack) && !p.playDraft) {
             val choice = Messages.showDialog(
-                ide, "${p.playPackageName} will be rolled out to all users. With a draft you can review it in Play Console first.",
-                "Release to Production?", arrayOf("Create Draft", "Roll Out to Everyone", "Cancel"), 0, Messages.getWarningIcon(),
+                ide, str("play.production_text", p.playPackageName),
+                str("ide.play.production_title"), arrayOf(str("ide.play.create_draft"), str("ide.play.roll_out"), str("common.cancel")), 0, Messages.getWarningIcon(),
             )
             if (choice != 0 && choice != 1) return
             rollout = choice == 1
         }
         service.run(
-            "Publish to Google Play",
+            str("guide.google_play"),
             { project, onLine -> Runner.buildAndPublish(project, rollout, onLine = onLine) },
             prepare = { it.copy(gradleTask = it.bundleTask ?: it.gradleTask, firebaseGroups = "") },
         )

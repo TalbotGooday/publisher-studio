@@ -1,5 +1,6 @@
 package com.fivesky.fbpublisher.idea
 
+import com.fivesky.fbpublisher.i18n.str
 import com.fivesky.fbpublisher.build.Check
 import com.fivesky.fbpublisher.guide.Guide
 import com.intellij.icons.AllIcons
@@ -25,7 +26,7 @@ class TroubleshootingPanel(private val service: FbpubService) {
     fun check() {
         if (checking) return
         checking = true
-        show(JBLabel("Checking…").apply { border = JBUI.Borders.empty(8, 12) })
+        show(JBLabel(str("common.checking")).apply { border = JBUI.Borders.empty(8, 12) })
         service.checkSetup { checks ->
             ApplicationManager.getApplication().invokeLater {
                 checking = false

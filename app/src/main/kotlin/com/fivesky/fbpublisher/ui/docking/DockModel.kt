@@ -1,5 +1,6 @@
 package com.fivesky.fbpublisher.ui.docking
 
+import com.fivesky.fbpublisher.i18n.str
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Stable
@@ -12,12 +13,14 @@ import kotlinx.serialization.Serializable
 
 /** Геометрична зона reusable docking workspace. */
 @Serializable
-enum class DockSide(val label: String) {
-    LEFT("Left"),
-    RIGHT("Right"),
-    TOP("Top"),
-    BOTTOM("Bottom"),
-    CENTER("Center");
+enum class DockSide(private val text: () -> String) {
+    LEFT({ str("dock.left") }),
+    RIGHT({ str("dock.right") }),
+    TOP({ str("dock.top") }),
+    BOTTOM({ str("dock.bottom") }),
+    CENTER({ str("dock.center") });
+
+    val label get() = text()
 
     val isVerticalStrip get() = this == LEFT || this == RIGHT
 
@@ -26,16 +29,20 @@ enum class DockSide(val label: String) {
 }
 
 @Serializable
-enum class CornerOwner(val label: String) {
-    HORIZONTAL("horizontal"),
-    VERTICAL("vertical"),
+enum class CornerOwner(private val text: () -> String) {
+    HORIZONTAL({ str("dock.horizontal") }),
+    VERTICAL({ str("dock.vertical") });
+
+    val label get() = text()
 }
 
-internal enum class DockCorner(val label: String) {
-    TOP_LEFT("Top-left"),
-    TOP_RIGHT("Top-right"),
-    BOTTOM_LEFT("Bottom-left"),
-    BOTTOM_RIGHT("Bottom-right"),
+internal enum class DockCorner(private val text: () -> String) {
+    TOP_LEFT({ str("dock.top_left") }),
+    TOP_RIGHT({ str("dock.top_right") }),
+    BOTTOM_LEFT({ str("dock.bottom_left") }),
+    BOTTOM_RIGHT({ str("dock.bottom_right") });
+
+    val label get() = text()
 }
 
 @Serializable

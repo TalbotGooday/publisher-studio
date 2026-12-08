@@ -1,13 +1,19 @@
 package com.fivesky.fbpublisher.model
 
+import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import java.io.File
 
-/** Persists the project list as JSON under ~/.firebase-publisher/projects.json. */
+/** Settings shared by the desktop app and the IDE plugin; [language] "" follows the system. */
+@Serializable
+data class AppSettings(val language: String = "")
+
+/** Persists projects.json and settings.json under ~/.firebase-publisher. */
 object Store {
     val dir: File = File(System.getProperty("user.home"), ".firebase-publisher")
     private val file = File(dir, "projects.json")
+    private val settingsFile = File(dir, "settings.json")
     private val json = Json {
         prettyPrint = true
         ignoreUnknownKeys = true
@@ -23,5 +29,13 @@ object Store {
     fun save(projects: List<Project>) {
         dir.mkdirs()
         file.writeText(json.encodeToString(projects))
+    }
+
+    fun loadSettings(): AppSettings =
+        runCatching { json.decodeFromString<AppSettings>(settingsFile.readText()) }.getOrDefault(AppSettings())
+
+    fun saveSettings(settings: AppSettings) {
+        dir.mkdirs()
+        settingsFile.writeText(json.encodeToString(settings))
     }
 }

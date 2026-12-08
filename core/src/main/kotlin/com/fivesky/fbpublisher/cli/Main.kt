@@ -13,6 +13,7 @@ import com.fivesky.fbpublisher.model.playPackageName
 import com.fivesky.fbpublisher.model.withVariant
 import kotlinx.coroutines.runBlocking
 import java.io.File
+import java.util.Locale
 import kotlin.system.exitProcess
 
 /**
@@ -21,6 +22,7 @@ import kotlin.system.exitProcess
  * the GUI are addressable by name here.
  */
 fun main(args: Array<String>) {
+    Locale.setDefault(Locale.ENGLISH) // scripts and agents read this output, so it stays in one language
     if (args.isEmpty()) { usage(); exitProcess(2) }
     val rest = args.drop(1)
     when (args[0]) {

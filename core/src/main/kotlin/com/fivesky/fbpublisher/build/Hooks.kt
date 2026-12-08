@@ -1,5 +1,6 @@
 package com.fivesky.fbpublisher.build
 
+import com.fivesky.fbpublisher.i18n.str
 import com.fivesky.fbpublisher.model.HookEvent
 import com.fivesky.fbpublisher.model.Project
 import kotlinx.coroutines.Dispatchers
@@ -56,7 +57,7 @@ object Hooks {
     }
 
     /** Scheme + host only: a URL can carry a secret (Telegram puts the bot token in the path). */
-    private fun safe(url: String) = runCatching { URI(url.trim()).let { "${it.scheme}://${it.host}" } }.getOrDefault("(invalid URL)")
+    private fun safe(url: String) = runCatching { URI(url.trim()).let { "${it.scheme}://${it.host}" } }.getOrDefault(str("hooks.invalid_url"))
 
     /**
      * Send every enabled hook for [event]. Never throws: a dead webhook must not fail the build.
@@ -77,8 +78,7 @@ object Hooks {
                     .build()
                 http.send(req, HttpResponse.BodyHandlers.discarding()).statusCode()
             }
-            onLine(LogLine.Info("Webhook ${event.name.lowercase()} → ${safe(hook.url)}: " +
-                result.fold({ "HTTP $it" }, { "error: ${it.message ?: it}" })))
+            onLine(LogLine.Info(str("hooks.result", event.name.lowercase(), safe(hook.url), result.fold({ "HTTP $it" }, { str("hooks.error", it.message ?: it) }))))
         }
     }
 }

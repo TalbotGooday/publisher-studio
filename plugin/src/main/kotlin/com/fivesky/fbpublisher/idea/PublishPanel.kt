@@ -1,5 +1,6 @@
 package com.fivesky.fbpublisher.idea
 
+import com.fivesky.fbpublisher.i18n.str
 import com.fivesky.fbpublisher.build.Release
 import com.fivesky.fbpublisher.guide.Guide
 import com.intellij.icons.AllIcons
@@ -31,29 +32,29 @@ import javax.swing.table.DefaultTableModel
 class PublishPanel(private val service: FbpubService) {
 
     private val flavorBox = ComboBox<String>().apply {
-        renderer = SimpleListCellRenderer.create("") { it.ifEmpty { "no flavor" } }
+        renderer = SimpleListCellRenderer.create("") { it.ifEmpty { str("ide.no_flavor") } }
     }
     private val typeBox = ComboBox(arrayOf("Debug", "Release"))
     private val notes = JBTextArea(4, 0).apply {
         lineWrap = true
         wrapStyleWord = true
-        emptyText.text = "What's new for testers (optional)"
-        toolTipText = "Shown to testers in the App Distribution email and app. Remembered for the next upload."
+        emptyText.text = str("ide.notes_hint")
+        toolTipText = str("ide.notes_about")
     }
 
     private var releases: List<Release> = emptyList()
     private var nextPage: String? = null
     /** Bumped on every fresh load, so a reply for an older flavor/app is dropped. */
     private var generation = 0
-    private val moreButton = JButton("Load more").apply {
+    private val moreButton = JButton(str("common.load_more")).apply {
         isVisible = false
         addActionListener { loadReleases(more = true) }
     }
-    private val model = object : DefaultTableModel(arrayOf("Version", "Build", "Uploaded", "Notes"), 0) {
+    private val model = object : DefaultTableModel(arrayOf(str("releases.version"), str("ide.releases.build"), str("ide.releases.uploaded"), str("ide.releases.notes")), 0) {
         override fun isCellEditable(row: Int, column: Int) = false
     }
     private val table = JBTable(model).apply {
-        toolTipText = "Double-click to open the release in the Firebase console"
+        toolTipText = str("ide.releases.open")
         addMouseListener(object : MouseAdapter() {
             override fun mouseClicked(e: MouseEvent) {
                 if (e.clickCount != 2) return
@@ -66,17 +67,17 @@ class PublishPanel(private val service: FbpubService) {
     private var filling = false
 
     private val form = panel {
-        row("Flavor:") {
+        row(str("ide.flavor")) {
             cell(flavorBox).align(AlignX.FILL).resizableColumn()
-            cell(InplaceButton(IconButton("Guide: ${Guide.VARIANTS.title}", AllIcons.Actions.Help)) { service.openGuide(Guide.VARIANTS) })
+            cell(InplaceButton(IconButton(str("ide.guide", Guide.VARIANTS.title), AllIcons.Actions.Help)) { service.openGuide(Guide.VARIANTS) })
         }
-        row("Build type:") { cell(typeBox) }
-        row { label("Release notes:") }
+        row(str("ide.type")) { cell(typeBox) }
+        row { label(str("ide.notes")) }
         row { cell(JBScrollPane(notes).apply { border = IdeBorderFactory.createBorder() }).align(AlignX.FILL) }
         separator()
         row {
-            label("Published builds")
-            cell(InplaceButton(IconButton("Reload published builds from Firebase", AllIcons.Actions.Refresh)) { loadReleases() })
+            label(str("block.releases"))
+            cell(InplaceButton(IconButton(str("ide.releases.reload"), AllIcons.Actions.Refresh)) { loadReleases() })
         }
     }.withBorder(JBUI.Borders.empty(0, 12))
 
@@ -132,10 +133,10 @@ class PublishPanel(private val service: FbpubService) {
         moreButton.isVisible = false
         val appId = service.target()?.firebaseAppId.orEmpty()
         if (appId.isBlank()) {
-            table.emptyText.text = "No Firebase app selected"
+            table.emptyText.text = str("releases.no_app")
             return
         }
-        table.emptyText.text = "Loading…"
+        table.emptyText.text = str("releases.loading")
         service.loadReleases(appId, nextPage) { result ->
             ApplicationManager.getApplication().invokeLater {
                 if (gen != generation) return@invokeLater // flavor/app changed meanwhile
@@ -145,10 +146,10 @@ class PublishPanel(private val service: FbpubService) {
                         nextPage = page.nextPageToken
                         moreButton.isVisible = nextPage != null
                         page.releases.forEach { model.addRow(arrayOf(it.version, it.build, it.uploadedAt, it.notes.lineSequence().first())) }
-                        table.emptyText.text = "Nothing published yet"
+                        table.emptyText.text = str("releases.empty")
                     }
                     .onFailure {
-                        table.emptyText.text = it.message ?: "Couldn't load releases"
+                        table.emptyText.text = it.message ?: str("releases.failed")
                         moreButton.isVisible = nextPage != null // let a failed "more" be retried
                     }
             }

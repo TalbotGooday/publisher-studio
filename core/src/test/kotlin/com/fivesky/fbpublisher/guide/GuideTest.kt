@@ -1,5 +1,7 @@
 package com.fivesky.fbpublisher.guide
 
+import com.fivesky.fbpublisher.i18n.LANGUAGES
+import com.fivesky.fbpublisher.i18n.language
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
@@ -39,9 +41,19 @@ class GuideTest {
     )
 
     @Test
-    fun everyGuideIsBundledAndLeavesNoRawMarkup() = Guide.entries.forEach { guide ->
-        val text = guide.blocks.flatMap { it.spans }.filterNot { it.code }.joinToString("") { it.text }
-        assertTrue(text.isNotBlank())
-        assertTrue(listOf("**", "](", "`").none { it in text }, text)
+    fun everyGuideIsTranslatedAndLeavesNoRawMarkup() = try {
+        Guide.entries.forEach { guide ->
+            val versions = LANGUAGES.map { tag ->
+                language = { tag }
+                val text = guide.blocks.flatMap { it.spans }.filterNot { it.code }.joinToString("") { it.text }
+                assertTrue(text.isNotBlank())
+                assertTrue(listOf("**", "](", "`").none { it in text }, text)
+                assertEquals(guide.title, guide.blocks.first().spans.single().text)
+                text
+            }
+            assertEquals(LANGUAGES.size, versions.toSet().size, "$guide isn't translated")
+        }
+    } finally {
+        language = { "" }
     }
 }

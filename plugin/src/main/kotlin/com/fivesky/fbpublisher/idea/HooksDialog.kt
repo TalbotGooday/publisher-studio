@@ -1,5 +1,6 @@
 package com.fivesky.fbpublisher.idea
 
+import com.fivesky.fbpublisher.i18n.str
 import com.fivesky.fbpublisher.model.Hook
 import com.fivesky.fbpublisher.model.HookEvent
 import com.fivesky.fbpublisher.guide.Guide
@@ -30,7 +31,7 @@ class HooksDialog(ide: IdeProject, initial: List<Hook>) : DialogWrapper(ide) {
     val hooks: List<Hook> get() = rows.toList()
 
     private val model = object : AbstractTableModel() {
-        private val names = arrayOf("On", "Event", "URL", "JSON body (blank = default)")
+        private val names = arrayOf(str("ide.hooks.on"), str("ide.hooks.event"), "URL", str("ide.hooks.body"))
         override fun getRowCount() = rows.size
         override fun getColumnCount() = names.size
         override fun getColumnName(c: Int) = names[c]
@@ -58,12 +59,12 @@ class HooksDialog(ide: IdeProject, initial: List<Hook>) : DialogWrapper(ide) {
         columnModel.getColumn(1).cellEditor = DefaultCellEditor(ComboBox(HookEvent.entries.toTypedArray()))
         columnModel.getColumn(2).preferredWidth = 300
         columnModel.getColumn(3).preferredWidth = 300
-        emptyText.text = "No webhooks — add one with +"
+        emptyText.text = str("ide.hooks.empty")
     }
 
     private val headers = JBTextArea(4, 0).apply {
         emptyText.text = "Authorization: Bearer …"
-        toolTipText = "Extra request headers for the selected hook, one per line: Name: value"
+        toolTipText = str("ide.hooks.headers_hint")
         isEnabled = false
     }
 
@@ -71,7 +72,7 @@ class HooksDialog(ide: IdeProject, initial: List<Hook>) : DialogWrapper(ide) {
     private var filling = false
 
     init {
-        title = "Webhooks"
+        title = str("block.webhooks")
         table.selectionModel.addListSelectionListener {
             val i = table.selectedRow
             filling = true
@@ -106,12 +107,12 @@ class HooksDialog(ide: IdeProject, initial: List<Hook>) : DialogWrapper(ide) {
             .createPanel()
         return panel {
             row { cell(list).align(AlignX.FILL).align(AlignY.FILL) }.resizableRow()
-            row { label("Headers of the selected hook:") }
+            row { label(str("ide.hooks.headers")) }
             row { cell(JBScrollPane(headers).apply { border = IdeBorderFactory.createBorder() }).align(AlignX.FILL) }
-            row { comment("JSON body placeholders: {event} {project} {task} {appId} {message} {apk} {timestamp} — put them inside quotes.") }
+            row { comment(str("ide.hooks.placeholders")) }
             row {
                 // A modal dialog covers the Guides tab, so the guide opens in its own window.
-                link("Guide with Telegram and Slack examples") {
+                link(str("ide.hooks.guide")) {
                     DialogBuilder(table).apply {
                         setTitle(Guide.WEBHOOKS.title)
                         setCenterPanel(guidePanel(Guide.WEBHOOKS).apply { preferredSize = JBUI.size(560, 600) })
@@ -120,7 +121,7 @@ class HooksDialog(ide: IdeProject, initial: List<Hook>) : DialogWrapper(ide) {
                     }.show()
                 }
             }
-            row { comment("Fired by Distribute / Run on Device, the desktop app and the fbpub CLI alike. A failing hook never fails the build.") }
+            row { comment(str("ide.hooks.about")) }
         }.apply { preferredSize = java.awt.Dimension(820, 400) }
     }
 

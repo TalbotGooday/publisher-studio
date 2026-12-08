@@ -1,5 +1,6 @@
 package com.fivesky.fbpublisher.build
 
+import com.fivesky.fbpublisher.i18n.str
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
@@ -47,7 +48,7 @@ object Releases {
     /** One page of releases, newest first; pass the previous page's [ReleasePage.nextPageToken] for the next one. */
     suspend fun list(appId: String, pageSize: Int = 5, pageToken: String? = null): Result<ReleasePage> = withContext(Dispatchers.IO) {
         val number = Groups.projectNumber(appId)
-            ?: return@withContext Result.failure(IllegalArgumentException("No Firebase App ID"))
+            ?: return@withContext Result.failure(IllegalArgumentException(str("releases.no_app_id")))
         runCatching {
             val token = accessToken() ?: run {
                 // Any authenticated CLI call refreshes the stored token.
@@ -55,7 +56,7 @@ object Releases {
                 // an own OAuth refresh if a future CLI stops doing that.
                 Groups.list(appId)
                 accessToken()
-            } ?: error("Not logged in — run `firebase login`")
+            } ?: error(str("releases.signed_out"))
             val req = HttpRequest.newBuilder(
                 URI("https://firebaseappdistribution.googleapis.com/v1/projects/$number/apps/$appId/releases?pageSize=$pageSize" +
                     pageToken?.let { "&pageToken=" + URLEncoder.encode(it, Charsets.UTF_8) }.orEmpty()),
@@ -65,7 +66,7 @@ object Releases {
                 val msg = runCatching {
                     Json.parseToJsonElement(res.body()).jsonObject["error"]!!.jsonObject["message"]!!.jsonPrimitive.content
                 }.getOrNull()
-                error("Firebase returned ${res.statusCode()}" + msg?.let { ": $it" }.orEmpty())
+                error(str("releases.http_error", res.statusCode()) + msg?.let { ": $it" }.orEmpty())
             }
             parse(res.body())
         }

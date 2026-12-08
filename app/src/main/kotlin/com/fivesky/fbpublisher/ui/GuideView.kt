@@ -1,5 +1,6 @@
 package com.fivesky.fbpublisher.ui
 
+import com.fivesky.fbpublisher.i18n.str
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -35,7 +36,7 @@ import com.fivesky.fbpublisher.guide.MdSpan
 /** Body of the Guides block: the tutorial itself, plus a picker once there is more than one. */
 @Composable
 internal fun GuidesBlock(guide: Guide, onSelect: (Guide) -> Unit) = Column(Modifier.fillMaxSize(), Arrangement.spacedBy(10.dp)) {
-    if (Guide.entries.size > 1) DropdownField("Guide", guide.title, enabled = true) { dismiss ->
+    if (Guide.entries.size > 1) DropdownField(str("guide.picker"), guide.title, enabled = true) { dismiss ->
         Guide.entries.forEach { g -> MenuItem(g.title) { onSelect(g); dismiss() } }
     }
     key(guide) { // a new guide starts from the top

@@ -1,5 +1,6 @@
 package com.fivesky.fbpublisher.build
 
+import com.fivesky.fbpublisher.i18n.str
 import com.fivesky.fbpublisher.model.Project
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
@@ -29,17 +30,17 @@ object Doctor {
 
     private fun gradlew(p: Project): Check {
         val ok = Runner.gradlew(p) != null
-        return Check("Project folder", ok, if (ok) "gradlew found" else "No gradlew in ${p.path.ifBlank { "the project path" }}")
+        return Check(str("check.folder"), ok, if (ok) str("check.gradlew_ok") else str("check.gradlew_missing", p.path.ifBlank { str("check.the_path") }))
     }
 
     private fun appId(p: Project): Check {
         val ok = Groups.projectNumber(p.firebaseAppId) != null
-        return Check("Firebase App ID", ok, if (ok) p.firebaseAppId else "Not set — choose an application ID")
+        return Check(str("firebase.app_id"), ok, if (ok) p.firebaseAppId else str("check.app_id_missing"))
     }
 
     private fun firebase(): List<Check> {
         val version = Runner.firebaseVersion()
-            ?: return listOf(Check("Firebase CLI", false, "Not found, or Node.js is older than 20 — npm install -g firebase-tools"))
+            ?: return listOf(Check("Firebase CLI", false, str("check.cli_missing")))
         val signedIn = runCatching {
             val pb = ProcessBuilder(Runner.firebaseBinary(), "login:list", "--json").redirectError(ProcessBuilder.Redirect.DISCARD)
             Runner.nodeBinDir()?.let { dir -> pb.environment().compute("PATH") { _, old -> dir + File.pathSeparator + (old ?: "") } }
@@ -47,7 +48,7 @@ object Doctor {
         }.getOrDefault(false)
         return listOf(
             Check("Firebase CLI", true, version),
-            Check("Firebase account", signedIn, if (signedIn) "Signed in" else "Not signed in — run firebase login"),
+            Check(str("check.account"), signedIn, if (signedIn) str("check.signed_in") else str("check.signed_out")),
         )
     }
 
@@ -57,13 +58,13 @@ object Doctor {
 
     private fun android(): List<Check> {
         val sdk = Runner.androidSdkRoot()
-            ?: return listOf(Check("Android SDK", false, "Not found — install it or set ANDROID_HOME"))
+            ?: return listOf(Check("Android SDK", false, str("check.sdk_missing")))
         val aapt = Runner.aaptBinary() != null
         val devices = Runner.connectedDevices(Runner.adbBinary())
         return listOf(
             Check("Android SDK", true, sdk.path),
-            Check("Build-Tools", aapt, if (aapt) "aapt found" else "aapt not found — install Android SDK Build-Tools"),
-            Check("Device", devices > 0, if (devices > 0) "$devices connected" else "None connected — needed only for Build & Launch"),
+            Check("Build-Tools", aapt, if (aapt) str("check.aapt_ok") else str("check.aapt_missing")),
+            Check(str("check.device"), devices > 0, if (devices > 0) str("check.devices", devices) else str("check.no_devices")),
         )
     }
 }

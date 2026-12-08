@@ -1,5 +1,7 @@
 package com.fivesky.fbpublisher.idea
 
+import com.fivesky.fbpublisher.i18n.language
+import com.fivesky.fbpublisher.i18n.str
 import com.fivesky.fbpublisher.analyze.ProjectAnalyzer
 import com.fivesky.fbpublisher.build.Check
 import com.fivesky.fbpublisher.build.Doctor
@@ -55,6 +57,12 @@ class FbpubService(private val ide: IdeProject, private val scope: CoroutineScop
     /** Null = use the project's stored groups; otherwise the toolbar's comma-separated override. */
     var groups: String? = null
         private set
+
+    init {
+        // Chosen in the desktop app; read once, so a change shows up after the project is reopened.
+        val saved = Store.loadSettings().language
+        language = { saved }
+    }
 
     /** Last list fetched from Firebase. The popup is built on the EDT, so it can only read this. */
     var availableGroups: List<TesterGroup> = emptyList()
@@ -128,16 +136,16 @@ class FbpubService(private val ide: IdeProject, private val scope: CoroutineScop
     fun reloadGroups(quiet: Boolean = false) {
         val appId = current()?.firebaseAppId.orEmpty()
         if (appId.isBlank()) {
-            if (!quiet) log(LogLine.Failure("Set a Firebase App ID before loading tester groups"))
+            if (!quiet) log(LogLine.Failure(str("ide.groups.no_app_id")))
             return
         }
         scope.launch {
             Groups.list(appId)
                 .onSuccess {
                     availableGroups = it
-                    if (!quiet) log(LogLine.Info("Tester groups: " + it.joinToString { g -> g.alias }.ifBlank { "(none)" }))
+                    if (!quiet) log(LogLine.Info(str("ide.groups.loaded", it.joinToString { g -> g.alias }.ifBlank { str("common.none") })))
                 }
-                .onFailure { if (!quiet) log(LogLine.Failure("Couldn't load tester groups: ${it.message}")) }
+                .onFailure { if (!quiet) log(LogLine.Failure(str("ide.groups.failed", it.message))) }
         }
     }
 
@@ -146,13 +154,12 @@ class FbpubService(private val ide: IdeProject, private val scope: CoroutineScop
         if (Runner.firebaseVersion() != null) return
         NotificationGroupManager.getInstance().getNotificationGroup("Firebase Publisher")
             .createNotification(
-                "Firebase CLI not found",
-                "Distribute needs the <code>firebase</code> CLI (Node 20+). Install it with " +
-                    "<code>npm install -g firebase-tools</code>, then run <code>firebase login</code>.",
+                str("ide.cli.title"),
+                str("ide.cli.text"),
                 NotificationType.WARNING,
             )
-            .addAction(NotificationAction.createSimple("Setup guide") { openGuide(Guide.FIREBASE) })
-            .addAction(NotificationAction.createSimple("Firebase CLI docs") { BrowserUtil.browse(CLI_DOCS) })
+            .addAction(NotificationAction.createSimple(str("guide.open_setup")) { openGuide(Guide.FIREBASE) })
+            .addAction(NotificationAction.createSimple(str("ide.cli.docs")) { BrowserUtil.browse(CLI_DOCS) })
             .notify(ide)
     }
 
@@ -186,7 +193,7 @@ class FbpubService(private val ide: IdeProject, private val scope: CoroutineScop
         result.messages.forEach { log(LogLine.Info(it)) }
         val added = result.projects.firstOrNull() ?: return null
         Store.save(Store.load() + added)
-        log(LogLine.Info("Saved '${added.name}' to ${Store.dir}/projects.json"))
+        log(LogLine.Info(str("ide.saved", added.name, Store.dir)))
         return added
     }
 
@@ -203,7 +210,7 @@ class FbpubService(private val ide: IdeProject, private val scope: CoroutineScop
         prepare: (FbProject) -> FbProject = { it },
     ) {
         if (isRunning) {
-            log(LogLine.Failure("A task is already running — stop it first"))
+            log(LogLine.Failure(str("ide.busy")))
             return
         }
         val h = JobHandler()
@@ -218,7 +225,7 @@ class FbpubService(private val ide: IdeProject, private val scope: CoroutineScop
 
         val config = configure()
         if (config == null) {
-            log(LogLine.Failure("No Firebase config for ${ide.basePath} — add it with `fbpub add <path>`"))
+            log(LogLine.Failure(str("ide.no_config", ide.basePath)))
             h.finish(false)
             return
         }
@@ -234,8 +241,8 @@ class FbpubService(private val ide: IdeProject, private val scope: CoroutineScop
             )
         }
 
-        log(LogLine.Info("$label — ${target.name}, task ${target.gradleTask}" +
-            target.firebaseGroups.takeIf { it.isNotBlank() }?.let { ", groups $it" }.orEmpty()))
+        log(LogLine.Info(str("ide.run.started", label, target.name, target.gradleTask) +
+            target.firebaseGroups.takeIf { it.isNotBlank() }?.let { str("ide.run.groups", it) }.orEmpty()))
         h.job = scope.launch {
             var ok = false
             try {
@@ -266,11 +273,11 @@ class FbpubService(private val ide: IdeProject, private val scope: CoroutineScop
             stored.any { it.path == new.path }
         }
         if (fresh.isEmpty()) {
-            log(LogLine.Failure("Nothing added — ${dir.name} is already configured or holds no Android app"))
+            log(LogLine.Failure(str("ide.nothing_added", dir.name)))
             return
         }
         Store.save(stored + fresh)
-        log(LogLine.Success("Added ${fresh.joinToString { it.name }}"))
+        log(LogLine.Success(str("ide.added", fresh.joinToString { it.name })))
         select(fresh.first().id)
     }
 
@@ -303,7 +310,7 @@ class FbpubService(private val ide: IdeProject, private val scope: CoroutineScop
         val gone = stored.firstOrNull { it.id == id } ?: return
         Store.save(stored.filterNot { it.id == id })
         if (selectedId == id) selectedId = null
-        log(LogLine.Success("Removed '${gone.name}'"))
+        log(LogLine.Success(str("ide.removed", gone.name)))
         changed()
     }
 
@@ -312,8 +319,8 @@ class FbpubService(private val ide: IdeProject, private val scope: CoroutineScop
         val updated = ProjectAnalyzer.refresh(configure() ?: return)
         update(updated)
         if (flavor != null && flavor !in updated.flavors) flavor = null
-        log(LogLine.Info("Flavors: " + updated.flavors.joinToString().ifBlank { "(none)" } +
-            "\nFirebase apps: " + updated.firebaseApps.keys.joinToString().ifBlank { "(none)" }))
+        log(LogLine.Info(str("scan.flavors", updated.flavors.joinToString().ifBlank { str("common.none") }) + "\n" +
+            str("scan.firebase_apps", updated.firebaseApps.keys.joinToString().ifBlank { str("common.none") })))
         changed()
     }
 

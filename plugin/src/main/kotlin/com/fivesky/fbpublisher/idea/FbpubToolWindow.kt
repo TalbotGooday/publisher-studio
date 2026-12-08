@@ -1,5 +1,6 @@
 package com.fivesky.fbpublisher.idea
 
+import com.fivesky.fbpublisher.i18n.str
 import com.fivesky.fbpublisher.build.LogLine
 import com.fivesky.fbpublisher.build.Runner
 import com.fivesky.fbpublisher.guide.Guide
@@ -38,8 +39,8 @@ class FbpubToolWindowFactory : ToolWindowFactory, DumbAware {
         val service = project.service<FbpubService>()
 
         val actions = DefaultActionGroup(
-            RunAction("Distribute", "Build and upload the APK to Firebase App Distribution", AllIcons.Actions.Upload, Runner::buildAndDistribute, remember = true),
-            RunAction("Run on Device", "Build, install and launch the APK via adb", AllIcons.Actions.Execute, Runner::buildAndLaunch),
+            RunAction(str("ide.distribute"), str("ide.distribute.about"), AllIcons.Actions.Upload, Runner::buildAndDistribute, remember = true),
+            RunAction(str("ide.launch"), str("ide.launch.about"), AllIcons.Actions.Execute, Runner::buildAndLaunch),
             StopAction(),
             Separator(),
             ProjectAction(),
@@ -58,8 +59,8 @@ class FbpubToolWindowFactory : ToolWindowFactory, DumbAware {
         val trouble = TroubleshootingPanel(service)
         val troubleActions = DefaultActionGroup(
             CheckAction(trouble),
-            RunAction("Clean", "Delete build outputs and stop idle Gradle daemons, so the next build starts from scratch", AllIcons.Actions.GC, Runner::clean),
-            RunAction("Restart adb", "Restart the adb server when a connected device is missing or offline", AllIcons.Actions.Restart, { _, onLine -> Runner.restartAdb(onLine) }),
+            RunAction(str("fix.clean"), str("ide.clean.about"), AllIcons.Actions.GC, Runner::clean),
+            RunAction(str("fix.restart_adb"), str("ide.restart_adb.about"), AllIcons.Actions.Restart, { _, onLine -> Runner.restartAdb(onLine) }),
             StopAction(),
         )
         val guides = GuidesPanel()
@@ -67,10 +68,10 @@ class FbpubToolWindowFactory : ToolWindowFactory, DumbAware {
         val contents = toolWindow.contentManager
         fun tab(title: String, component: JComponent) =
             ContentFactory.getInstance().createContent(component, title, false).also { contents.addContent(it) }
-        tab("Build, Launch & Firebase", withToolbar(actions, PublishPanel(service).component))
+        tab(str("block.build"), withToolbar(actions, PublishPanel(service).component))
         tab("Google Play", withToolbar(playActions, play.component))
-        tab("Troubleshooting", withToolbar(troubleActions, trouble.component))
-        val guidesTab = tab("Guides", guides.component)
+        tab(str("block.troubleshooting"), withToolbar(troubleActions, trouble.component))
+        val guidesTab = tab(str("block.guides"), guides.component)
         service.openGuide = { guide ->
             guides.open(guide)
             toolWindow.activate { contents.setSelectedContent(guidesTab) }
@@ -110,7 +111,7 @@ private class RunAction(
 
 /** Publish to Google Play; production asks first. Off until a key is chosen. */
 private class PublishAction(private val panel: PlayPanel) :
-    AnAction("Build & Publish", "Build the release bundle and publish it to Google Play", AllIcons.Actions.Upload), DumbAware {
+    AnAction(str("action.publish"), str("ide.publish.about"), AllIcons.Actions.Upload), DumbAware {
     override fun getActionUpdateThread() = ActionUpdateThread.EDT // reads the form
     override fun update(e: AnActionEvent) {
         e.presentation.isEnabled = e.service?.isRunning == false && panel.hasKey
@@ -120,7 +121,7 @@ private class PublishAction(private val panel: PlayPanel) :
 }
 
 private class CheckAction(private val panel: TroubleshootingPanel) :
-    AnAction("Check Setup", "Check the project folder, Firebase CLI, Android SDK and devices; changes nothing", AllIcons.Actions.Checked), DumbAware {
+    AnAction(str("ide.check"), str("ide.check.about"), AllIcons.Actions.Checked), DumbAware {
     override fun getActionUpdateThread() = ActionUpdateThread.EDT
     override fun update(e: AnActionEvent) {
         e.presentation.isEnabled = !panel.checking
@@ -130,13 +131,13 @@ private class CheckAction(private val panel: TroubleshootingPanel) :
 }
 
 /** Opens [guide] in the Guides tab. */
-private class GuideAction(private val guide: Guide) : AnAction("Guide: ${guide.title}", null, AllIcons.Actions.Help), DumbAware {
+private class GuideAction(private val guide: Guide) : AnAction(str("ide.guide", guide.title), null, AllIcons.Actions.Help), DumbAware {
     override fun actionPerformed(e: AnActionEvent) {
         e.service?.openGuide?.invoke(guide)
     }
 }
 
-private class StopAction : AnAction("Stop", "Cancel the running task", AllIcons.Actions.Suspend), DumbAware {
+private class StopAction : AnAction(str("ide.stop"), str("ide.stop.about"), AllIcons.Actions.Suspend), DumbAware {
     override fun getActionUpdateThread() = ActionUpdateThread.BGT
     override fun update(e: AnActionEvent) {
         e.presentation.isEnabled = e.service?.isRunning == true
@@ -146,11 +147,11 @@ private class StopAction : AnAction("Stop", "Cancel the running task", AllIcons.
 }
 
 /** Pick a folder and run it through the same analysis the CLI's `fbpub add` uses. */
-private class AddAction : AnAction("Add Project", "Pick a project folder and add it", AllIcons.General.Add), DumbAware {
+private class AddAction : AnAction(str("ide.add"), str("ide.add.about"), AllIcons.General.Add), DumbAware {
     override fun actionPerformed(e: AnActionEvent) {
         val ide = e.project ?: return
         val dir = FileChooser.chooseFile(
-            FileChooserDescriptorFactory.createSingleFolderDescriptor().withTitle("Select Android Project Folder"),
+            FileChooserDescriptorFactory.createSingleFolderDescriptor().withTitle(str("ide.add.dialog")),
             ide,
             null,
         ) ?: return
@@ -159,7 +160,7 @@ private class AddAction : AnAction("Add Project", "Pick a project folder and add
     }
 }
 
-private class RemoveAction : AnAction("Remove Project", "Remove the selected project from the list", AllIcons.General.Remove), DumbAware {
+private class RemoveAction : AnAction(str("ide.remove"), str("ide.remove.about"), AllIcons.General.Remove), DumbAware {
     override fun getActionUpdateThread() = ActionUpdateThread.BGT
     override fun update(e: AnActionEvent) {
         val service = e.service
@@ -170,13 +171,13 @@ private class RemoveAction : AnAction("Remove Project", "Remove the selected pro
         val service = e.service ?: return
         val target = service.current() ?: return
         val ok = Messages.showYesNoDialog(
-            e.project, "Remove '${target.name}' from Firebase Publisher?", "Remove Project", Messages.getQuestionIcon(),
+            e.project, str("ide.remove.text", target.name), str("ide.remove"), Messages.getQuestionIcon(),
         ) == Messages.YES
         if (ok) service.removeProject(target.id)
     }
 }
 
-private class RenameAction : AnAction("Rename Project", "Set a custom name for the selected project", AllIcons.Actions.Edit), DumbAware {
+private class RenameAction : AnAction(str("ide.rename"), str("ide.rename.about"), AllIcons.Actions.Edit), DumbAware {
     override fun getActionUpdateThread() = ActionUpdateThread.BGT
     override fun update(e: AnActionEvent) {
         e.presentation.isEnabled = e.service?.current() != null
@@ -185,13 +186,13 @@ private class RenameAction : AnAction("Rename Project", "Set a custom name for t
     override fun actionPerformed(e: AnActionEvent) {
         val service = e.service ?: return
         val target = service.current() ?: return
-        val name = Messages.showInputDialog(e.project, "Project name:", "Rename Project", null, target.name, null)
+        val name = Messages.showInputDialog(e.project, str("ide.rename.label"), str("ide.rename"), null, target.name, null)
             ?.trim()?.takeIf { it.isNotEmpty() } ?: return
         service.rename(name)
     }
 }
 
-private class HooksAction : AnAction("Webhooks…", "Webhooks fired on build, upload and launch events", AllIcons.General.Web), DumbAware {
+private class HooksAction : AnAction(str("ide.hooks"), str("ide.hooks.action_about"), AllIcons.General.Web), DumbAware {
     override fun getActionUpdateThread() = ActionUpdateThread.BGT
     override fun update(e: AnActionEvent) {
         val service = e.service
@@ -207,7 +208,7 @@ private class HooksAction : AnAction("Webhooks…", "Webhooks fired on build, up
     }
 }
 
-private class RescanAction : AnAction("Rescan", "Re-read flavors and Firebase apps (applicationIds) from the project", AllIcons.Actions.Refresh), DumbAware {
+private class RescanAction : AnAction(str("ide.rescan"), str("ide.rescan.about"), AllIcons.Actions.Refresh), DumbAware {
     override fun getActionUpdateThread() = ActionUpdateThread.BGT
     override fun actionPerformed(e: AnActionEvent) {
         val service = e.service ?: return
@@ -253,7 +254,7 @@ private class ProjectAction : ChoiceAction() {
 
     override fun update(e: AnActionEvent) {
         super.update(e)
-        e.presentation.text = e.presentation.text.ifBlank { "no project" }
+        e.presentation.text = e.presentation.text.ifBlank { str("ide.no_project") }
         e.presentation.description = e.service?.current()?.path
     }
 }
@@ -269,7 +270,7 @@ private class AppAction : ChoiceAction() {
     override fun update(e: AnActionEvent) {
         super.update(e)
         e.presentation.isVisible = e.service?.current()?.firebaseApps?.isNotEmpty() == true
-        e.presentation.description = "Firebase app (applicationId) to upload to"
+        e.presentation.description = str("ide.app.about")
     }
 }
 
@@ -284,8 +285,8 @@ private class GroupsAction : ComboBoxAction(), DumbAware {
     override fun update(e: AnActionEvent) {
         val service = e.service
         val selected = service?.effectiveGroups().orEmpty()
-        e.presentation.text = selected.ifBlank { "no groups" }
-        e.presentation.description = "Tester groups the upload targets"
+        e.presentation.text = selected.ifBlank { str("ide.groups.none") }
+        e.presentation.description = str("ide.groups.about")
         e.presentation.isEnabled = service?.isRunning == false
     }
 
@@ -313,14 +314,14 @@ private class GroupsAction : ComboBoxAction(), DumbAware {
             )
         }
         if (known.isEmpty() && extra.isEmpty()) {
-            group.add(object : AnAction("No groups loaded"), DumbAware {
+            group.add(object : AnAction(str("ide.groups.not_loaded")), DumbAware {
                 override fun actionPerformed(e: AnActionEvent) = Unit
                 override fun update(e: AnActionEvent) { e.presentation.isEnabled = false }
                 override fun getActionUpdateThread() = ActionUpdateThread.BGT
             })
         }
         group.add(Separator())
-        group.add(object : AnAction("Reload from Firebase", null, AllIcons.Actions.Refresh), DumbAware {
+        group.add(object : AnAction(str("ide.groups.reload"), null, AllIcons.Actions.Refresh), DumbAware {
             override fun actionPerformed(e: AnActionEvent) = service.reloadGroups()
         })
         return group

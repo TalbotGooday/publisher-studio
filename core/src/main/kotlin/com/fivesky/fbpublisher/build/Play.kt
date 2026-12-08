@@ -1,5 +1,6 @@
 package com.fivesky.fbpublisher.build
 
+import com.fivesky.fbpublisher.i18n.str
 import com.fivesky.fbpublisher.model.Project
 import com.fivesky.fbpublisher.model.playPackageName
 import kotlinx.coroutines.CancellationException
@@ -57,13 +58,13 @@ class Play(
     /** Upload [aab] and release it to the project's track. Returns the bundle's versionCode. */
     suspend fun publish(project: Project, aab: File, draft: Boolean, onLine: (LogLine) -> Unit): Result<String> = catching {
         withEdit(project) {
-            onLine(LogLine.Info("Uploading ${aab.name} (${aab.length() / 1_000_000} MB) to Google Play…"))
+            onLine(LogLine.Info(str("play.uploading", aab.name, aab.length() / 1_000_000)))
             val uploaded = call(
                 "POST", "${edit.replaceFirst("$api/", "$api/upload/")}/bundles?uploadType=media",
                 BodyPublishers.ofFile(aab.toPath()), "application/octet-stream", Duration.ofMinutes(30),
             )
-            val versionCode = uploaded.text("versionCode") ?: error("no versionCode in the upload response")
-            onLine(LogLine.Info("Uploaded version code $versionCode"))
+            val versionCode = uploaded.text("versionCode") ?: error(str("play.no_version_code"))
+            onLine(LogLine.Info(str("play.uploaded", versionCode)))
 
             val track = project.playTrack.trim()
             val trackUrl = "$edit/tracks/${encode(track)}"
@@ -101,10 +102,10 @@ class Play(
 
     private suspend fun <T> withEdit(project: Project, block: suspend Session.() -> T): T {
         val pkg = project.playPackageName
-        require(Regex("""[A-Za-z]\w*(\.\w+)+""").matches(pkg)) { "set the app's package name (applicationId)" }
+        require(Regex("""[A-Za-z]\w*(\.\w+)+""").matches(pkg)) { str("play.no_package") }
         val token = accessToken(project.playKeyPath)
         val edits = "$api/androidpublisher/v3/applications/$pkg/edits"
-        val id = Session(token, edits).call("POST", edits, json(JsonObject(emptyMap()))).text("id") ?: error("no edit id in the response")
+        val id = Session(token, edits).call("POST", edits, json(JsonObject(emptyMap()))).text("id") ?: error(str("play.no_edit_id"))
         val session = Session(token, "$edits/$id")
         try {
             return session.block()
@@ -115,24 +116,24 @@ class Play(
     }
 
     private suspend fun accessToken(keyPath: String): String {
-        require(keyPath.isNotBlank()) { "choose a service account JSON key" }
+        require(keyPath.isNotBlank()) { str("play.no_key") }
         val form = "grant_type=" + encode("urn:ietf:params:oauth:grant-type:jwt-bearer") + "&assertion=" + assertion(keyPath)
         val req = HttpRequest.newBuilder(URI(tokenUrl)).timeout(Duration.ofSeconds(30))
             .header("Content-Type", "application/x-www-form-urlencoded")
             .POST(BodyPublishers.ofString(form)).build()
-        return send(req).text("access_token") ?: error("no access token in the response")
+        return send(req).text("access_token") ?: error(str("play.no_token"))
     }
 
     /** Signed JWT that Google exchanges for an access token. Errors never quote the key file's content. */
     private fun assertion(keyPath: String): String {
         val file = File(keyPath.trim().replaceFirst(Regex("^~(?=/)"), Regex.escapeReplacement(System.getProperty("user.home"))))
-        require(file.isFile) { "key file not found: $file" }
+        require(file.isFile) { str("play.key_missing", file) }
         val (email, key) = runCatching {
             val root = Json.parseToJsonElement(file.readText()).jsonObject
             check(root.text("type") == "service_account")
             val der = root.text("private_key")!!.lines().filterNot { it.startsWith("-----") }.joinToString("") { it.trim() }
             root.text("client_email")!! to KeyFactory.getInstance("RSA").generatePrivate(PKCS8EncodedKeySpec(Base64.getDecoder().decode(der)))
-        }.getOrElse { error("${file.name} is not a service account JSON key") }
+        }.getOrElse { error(str("play.key_invalid", file.name)) }
 
         val now = System.currentTimeMillis() / 1000
         val claims = buildJsonObject {
@@ -154,7 +155,7 @@ class Play(
         if (res.statusCode() in 200..299) return body
         // API errors are {"error":{"message":…}}, OAuth ones {"error":"…","error_description":"…"}.
         val message = (body["error"] as? JsonObject)?.text("message") ?: body.text("error_description")
-        val hint = if (res.statusCode() == 404) " — the app must exist in Play Console, with its first bundle uploaded there by hand" else ""
+        val hint = if (res.statusCode() == 404) " — " + str("play.not_found_hint") else ""
         error("HTTP ${res.statusCode()}" + message?.let { ": $it" }.orEmpty() + hint)
     }
 

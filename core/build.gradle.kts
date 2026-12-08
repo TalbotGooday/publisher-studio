@@ -13,7 +13,10 @@ dependencies {
     testImplementation(kotlin("test"))
 }
 
-tasks.test { useJUnitPlatform() }
+tasks.test {
+    useJUnitPlatform()
+    systemProperty("user.language", "en") // tests compare English messages
+}
 
 // Standalone fat jar for the `fbpub` CLI (core deps only — no Compose/Skiko).
 tasks.register<Jar>("cliJar") {
