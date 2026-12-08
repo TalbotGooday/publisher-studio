@@ -419,7 +419,10 @@ fun App() = MaterialTheme(colorScheme = darkColorScheme()) {
         DockPanelSpec(Block.APP_SETTINGS, str("block.app_settings"), DockSide.RIGHT, Icons.Default.Tune, sheet = true) { AppSettingsBlock() },
         DockPanelSpec(
             Block.WEBHOOKS, str("block.webhooks"), DockSide.RIGHT, Icons.Default.Webhook,
-            toolbar = { DockBarAction(Icons.AutoMirrored.Filled.HelpOutline, str("guide.open_webhooks")) { openGuide(Guide.WEBHOOKS) } },
+            toolbar = {
+                DockBarAction(Icons.AutoMirrored.Filled.HelpOutline, str("guide.open_webhooks")) { openGuide(Guide.WEBHOOKS) }
+                DockBarAction(Icons.Default.Save, str("project.save"), enabled = draft != null && !running) { saveDraft() }
+            },
         ) {
             withDraft { d ->
                 Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
