@@ -16,6 +16,8 @@ data class Project(
     val id: String = UUID.randomUUID().toString(),
     val name: String = "",
     val path: String = "",
+    /** Icon file, absolute or relative to [path]; blank = the `app` module's launcher icon (see [iconFile]). */
+    val icon: String = "",
     val gradleTask: String = "assembleRelease",
     val apkFilter: String = "",
     /** The Firebase App ID uploads go to — normally one of [firebaseApps]. */

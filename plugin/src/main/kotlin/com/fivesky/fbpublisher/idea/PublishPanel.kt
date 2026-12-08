@@ -18,9 +18,6 @@ import com.intellij.ui.dsl.builder.panel
 import com.intellij.ui.table.JBTable
 import java.awt.event.MouseAdapter
 import java.awt.event.MouseEvent
-import java.time.Instant
-import java.time.ZoneId
-import java.time.format.DateTimeFormatter
 import javax.swing.DefaultComboBoxModel
 import javax.swing.JButton
 import javax.swing.JPanel
@@ -134,7 +131,7 @@ class PublishPanel(private val service: FbpubService) {
                         releases = releases + page.releases
                         nextPage = page.nextPageToken
                         moreButton.isVisible = nextPage != null
-                        page.releases.forEach { model.addRow(arrayOf(it.version, it.build, date(it.createTime), it.notes.lineSequence().first())) }
+                        page.releases.forEach { model.addRow(arrayOf(it.version, it.build, it.uploadedAt, it.notes.lineSequence().first())) }
                         table.emptyText.text = "Nothing published yet"
                     }
                     .onFailure {
@@ -143,13 +140,5 @@ class PublishPanel(private val service: FbpubService) {
                     }
             }
         }
-    }
-
-    private fun date(rfc3339: String) = runCatching {
-        DATE.format(Instant.parse(rfc3339).atZone(ZoneId.systemDefault()))
-    }.getOrDefault(rfc3339)
-
-    private companion object {
-        val DATE: DateTimeFormatter = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm")
     }
 }

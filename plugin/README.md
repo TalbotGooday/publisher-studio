@@ -38,6 +38,7 @@ The toolbar has these controls, from left to right:
 |---|---|
 | **Distribute** | Build the APK and upload it to Firebase App Distribution |
 | **Run on Device** | Build the APK, install it and launch it via `adb` |
+| **Clean** | `gradlew clean` plus stopping idle Gradle daemons, so the next build starts from scratch — use after changing `local.properties` |
 | **Stop** | Cancel the running task |
 | Project picker | Choose which configured project to build |
 | App picker | Choose the Firebase app (applicationId) to upload to |

@@ -23,13 +23,16 @@
 - **Вибір типу білда**: випадайка **Release / Debug** — таск компонується як
   `assemble<Flavor><BuildType>` (напр. `assembleBeekeeperDebug`). Debug-білд теж вантажиться у Firebase.
 - Список Android-проєктів із персистентним збереженням (`~/.firebase-publisher/projects.json`).
-- Для кожного проєкту налаштовуються: шлях, Gradle-таск, App ID, групи/тестери, release notes.
-- Чотири дії:
+- Для кожного проєкту налаштовуються: шлях, іконка (типово `app/src/main/res/mipmap-*/ic_launcher.webp|png`), Gradle-таск, App ID, групи/тестери, release notes.
+- Дії:
   - **Build** — лише `./gradlew <task>`;
   - **Build & Distribute** — білд, автопошук APK, завантаження у Firebase;
   - **Build & Launch** — білд, `adb install -r` на підключений девайс/емулятор і запуск застосунку
     (package + launcher activity читаються з APK через `aapt dump badging`);
-  - **Distribute last APK** — завантажити останній зібраний APK без ребілду.
+  - **Distribute last APK** — завантажити останній зібраний APK без ребілду;
+  - **Clean** — `gradlew clean` і зупинка вільних (IDLE) Gradle daemon-ів, щоб наступний білд ішов з нуля —
+    напр. після зміни `local.properties`.
+- **Published builds** — список релізів, уже завантажених у вибраний Firebase app; клік відкриває реліз у консолі.
 - Живий лог виконання з підсвіткою.
 - Індикатор наявності/версії `firebase` CLI.
 

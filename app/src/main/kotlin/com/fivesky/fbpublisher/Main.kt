@@ -13,7 +13,7 @@ fun main() = application {
         title = "Firebase Publisher",
         state = rememberWindowState(size = DpSize(1150.dp, 780.dp)),
     ) {
-        // Below this the form + log split has nothing left to give.
+        // Below this the dock zones have nothing left to give.
         window.minimumSize = java.awt.Dimension(820, 560)
         App()
     }

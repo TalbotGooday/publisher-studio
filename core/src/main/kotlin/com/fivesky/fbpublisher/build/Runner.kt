@@ -10,6 +10,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.runInterruptible
 import kotlinx.coroutines.withContext
 import java.io.File
+import java.util.concurrent.TimeUnit
 
 /** A single line of output emitted while running a pipeline. */
 sealed interface LogLine {
@@ -170,14 +171,54 @@ object Runner {
         return stale
     }
 
+    private fun gradlew(project: Project): File? =
+        File(project.path, if (isWindows()) "gradlew.bat" else "gradlew").takeIf { it.exists() }?.apply { setExecutable(true) }
+
+    /**
+     * Drop everything the next build could reuse: build outputs and the idle Gradle daemons, which keep
+     * buildSrc statics (e.g. a lazily read local.properties) that `gradlew clean` can't touch.
+     *
+     * Not `gradlew --stop`: that also kills busy daemons — an IDE build, or the one running this very
+     * app when it was started with `fbpub gui`. `clean` itself runs without a daemon, so none is left behind.
+     */
+    suspend fun clean(project: Project, onLine: (LogLine) -> Unit): Boolean = withContext(Dispatchers.IO) {
+        val dir = File(project.path)
+        val gradlew = gradlew(project)
+        if (gradlew == null) {
+            onLine(LogLine.Failure("gradlew not found in ${dir.path}"))
+            return@withContext false
+        }
+        onLine(LogLine.Info("Cleaning ${project.name}…"))
+        val status = mutableListOf<String>()
+        val statusCode = exec(listOf(gradlew.absolutePath, "--status"), dir, { status += it.text; onLine(it) })
+        currentCoroutineContext().ensureActive()
+        if (statusCode != 0) {
+            onLine(LogLine.Failure("Couldn't list Gradle daemons (exit $statusCode)"))
+            return@withContext false
+        }
+        val daemons = status.mapNotNull { Regex("""^\s*(\d+)\s+(IDLE|BUSY|CANCELED)\b""").find(it)?.destructured }
+            .map { (pid, state) -> pid.toLong() to state }
+        for ((pid, state) in daemons) {
+            val process = ProcessHandle.of(pid).orElse(null) ?: continue
+            if (state == "IDLE") {
+                process.destroy()
+                runCatching { process.onExit().get(10, TimeUnit.SECONDS) }.onFailure { process.destroyForcibly() }
+                onLine(LogLine.Info("Stopped idle Gradle daemon $pid"))
+            } else if (generateSequence(ProcessHandle.current()) { it.parent().orElse(null) }.none { it.pid() == pid }) {
+                onLine(LogLine.Info("Gradle daemon $pid is busy and was left running — clean again once its build ends, or it may reuse old values"))
+            }
+        }
+        val code = exec(listOf(gradlew.absolutePath, "--no-daemon", "clean"), dir, onLine)
+        currentCoroutineContext().ensureActive()
+        onLine(if (code == 0) LogLine.Success("Cleaned — the next build starts from scratch") else LogLine.Failure("Clean failed (exit $code)"))
+        code == 0
+    }
+
     /** Run gradle build only. Returns true on success. */
     suspend fun build(project: Project, onLine: (LogLine) -> Unit): Boolean = withContext(Dispatchers.IO) {
         val dir = File(project.path)
-        val gradlew = File(dir, if (isWindows()) "gradlew.bat" else "gradlew")
-        if (!gradlew.exists()) {
-            return@withContext report(project, HookEvent.BUILD_FAILED, LogLine.Failure("gradlew not found in ${dir.path}"), onLine)
-        }
-        gradlew.setExecutable(true)
+        val gradlew = gradlew(project)
+            ?: return@withContext report(project, HookEvent.BUILD_FAILED, LogLine.Failure("gradlew not found in ${dir.path}"), onLine)
         val cmd = listOf(gradlew.absolutePath) + project.gradleTask.trim().split(Regex("\\s+"))
         report(project, HookEvent.BUILD_STARTED, LogLine.Info("Building ${project.name}…"), onLine)
         val code = exec(cmd, dir, onLine)

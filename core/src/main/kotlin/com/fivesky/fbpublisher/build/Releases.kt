@@ -15,6 +15,9 @@ import java.net.URLEncoder
 import java.net.http.HttpClient
 import java.net.http.HttpRequest
 import java.net.http.HttpResponse
+import java.time.Instant
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
 
 /** One App Distribution release, newest first in [Releases.list]. */
 data class Release(
@@ -24,7 +27,13 @@ data class Release(
     val createTime: String,
     val notes: String,
     val consoleUri: String,
-)
+) {
+    /** [createTime] in the local time zone, for display. */
+    val uploadedAt: String
+        get() = runCatching { UPLOADED_AT.format(Instant.parse(createTime).atZone(ZoneId.systemDefault())) }.getOrDefault(createTime)
+}
+
+private val UPLOADED_AT = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm")
 
 /** One page of [Releases.list]; [nextPageToken] is null on the last page. */
 data class ReleasePage(val releases: List<Release>, val nextPageToken: String?)

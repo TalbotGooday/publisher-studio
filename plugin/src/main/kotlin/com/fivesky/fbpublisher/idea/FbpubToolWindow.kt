@@ -39,6 +39,7 @@ class FbpubToolWindowFactory : ToolWindowFactory, DumbAware {
         val actions = DefaultActionGroup(
             RunAction("Distribute", "Build and upload the APK to Firebase App Distribution", AllIcons.Actions.Upload, Runner::buildAndDistribute, remember = true),
             RunAction("Run on Device", "Build, install and launch the APK via adb", AllIcons.Actions.Execute, Runner::buildAndLaunch),
+            RunAction("Clean", "Delete build outputs and stop idle Gradle daemons, so the next build starts from scratch", AllIcons.Actions.GC, Runner::clean),
             StopAction(),
             Separator(),
             ProjectAction(),
