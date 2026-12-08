@@ -1,6 +1,7 @@
 package com.fivesky.fbpublisher.idea
 
 import com.fivesky.fbpublisher.build.Release
+import com.fivesky.fbpublisher.guide.Guide
 import com.intellij.icons.AllIcons
 import com.intellij.ide.BrowserUtil
 import com.intellij.ui.InplaceButton
@@ -22,6 +23,7 @@ import javax.swing.DefaultComboBoxModel
 import javax.swing.JButton
 import javax.swing.JPanel
 import java.awt.BorderLayout
+import java.awt.CardLayout
 import javax.swing.event.DocumentEvent
 import javax.swing.table.DefaultTableModel
 
@@ -64,7 +66,10 @@ class PublishPanel(private val service: FbpubService) {
     private var filling = false
 
     private val form = panel {
-        row("Flavor:") { cell(flavorBox).align(AlignX.FILL) }
+        row("Flavor:") {
+            cell(flavorBox).align(AlignX.FILL).resizableColumn()
+            cell(InplaceButton(IconButton("Guide: ${Guide.VARIANTS.title}", AllIcons.Actions.Help)) { service.openGuide(Guide.VARIANTS) })
+        }
         row("Build type:") { cell(typeBox) }
         row { label("Release notes:") }
         row { cell(JBScrollPane(notes).apply { border = IdeBorderFactory.createBorder() }).align(AlignX.FILL) }
@@ -76,10 +81,17 @@ class PublishPanel(private val service: FbpubService) {
     }.withBorder(JBUI.Borders.empty(0, 12))
 
     /** The form gets side padding; the table runs edge to edge. */
-    val component = JPanel(BorderLayout()).apply {
+    private val publishing = JPanel(BorderLayout()).apply {
         add(form, BorderLayout.NORTH)
         add(JBScrollPane(table), BorderLayout.CENTER)
         add(JPanel().apply { add(moreButton) }, BorderLayout.SOUTH)
+    }
+
+    /** First run: no projects yet, so the getting-started guide takes the form's place. */
+    private val cards = CardLayout()
+    val component = JPanel(cards).apply {
+        add(publishing, "form")
+        add(guidePanel(Guide.FIREBASE), "guide")
     }
 
     init {
@@ -92,7 +104,7 @@ class PublishPanel(private val service: FbpubService) {
         notes.document.addDocumentListener(object : DocumentAdapter() {
             override fun textChanged(e: DocumentEvent) { if (!filling) service.notes = notes.text }
         })
-        service.onChanged = ::refresh
+        service.onChanged += ::refresh
         refresh()
     }
 
@@ -104,6 +116,7 @@ class PublishPanel(private val service: FbpubService) {
         typeBox.selectedItem = service.effectiveBuildType()
         notes.text = service.effectiveNotes()
         filling = false
+        cards.show(component, if (service.projects().isEmpty()) "guide" else "form")
         loadReleases()
     }
 

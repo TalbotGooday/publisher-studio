@@ -2,6 +2,7 @@ package com.fivesky.fbpublisher.idea
 
 import com.fivesky.fbpublisher.build.LogLine
 import com.fivesky.fbpublisher.build.Runner
+import com.fivesky.fbpublisher.guide.Guide
 import com.intellij.icons.AllIcons
 import com.intellij.openapi.actionSystem.ActionManager
 import com.intellij.openapi.actionSystem.ActionUpdateThread
@@ -39,7 +40,6 @@ class FbpubToolWindowFactory : ToolWindowFactory, DumbAware {
         val actions = DefaultActionGroup(
             RunAction("Distribute", "Build and upload the APK to Firebase App Distribution", AllIcons.Actions.Upload, Runner::buildAndDistribute, remember = true),
             RunAction("Run on Device", "Build, install and launch the APK via adb", AllIcons.Actions.Execute, Runner::buildAndLaunch),
-            RunAction("Clean", "Delete build outputs and stop idle Gradle daemons, so the next build starts from scratch", AllIcons.Actions.GC, Runner::clean),
             StopAction(),
             Separator(),
             ProjectAction(),
@@ -51,19 +51,41 @@ class FbpubToolWindowFactory : ToolWindowFactory, DumbAware {
             HooksAction(),
             RemoveAction(),
             RescanAction(),
+            GuideAction(Guide.FIREBASE),
         )
-        val toolbar = ActionManager.getInstance().createActionToolbar("FirebasePublisher", actions, true)
+        val play = PlayPanel(project, service)
+        val playActions = DefaultActionGroup(PublishAction(play), StopAction(), Separator(), GuideAction(Guide.GOOGLE_PLAY))
+        val trouble = TroubleshootingPanel(service)
+        val troubleActions = DefaultActionGroup(
+            CheckAction(trouble),
+            RunAction("Clean", "Delete build outputs and stop idle Gradle daemons, so the next build starts from scratch", AllIcons.Actions.GC, Runner::clean),
+            RunAction("Restart adb", "Restart the adb server when a connected device is missing or offline", AllIcons.Actions.Restart, { _, onLine -> Runner.restartAdb(onLine) }),
+            StopAction(),
+        )
+        val guides = GuidesPanel()
 
-        val panel = SimpleToolWindowPanel(true, true)
-        panel.setContent(PublishPanel(service).component)
-        toolbar.targetComponent = panel
-        panel.toolbar = toolbar.component
+        val contents = toolWindow.contentManager
+        fun tab(title: String, component: JComponent) =
+            ContentFactory.getInstance().createContent(component, title, false).also { contents.addContent(it) }
+        tab("Build, Launch & Firebase", withToolbar(actions, PublishPanel(service).component))
+        tab("Google Play", withToolbar(playActions, play.component))
+        tab("Troubleshooting", withToolbar(troubleActions, trouble.component))
+        val guidesTab = tab("Guides", guides.component)
+        service.openGuide = { guide ->
+            guides.open(guide)
+            toolWindow.activate { contents.setSelectedContent(guidesTab) }
+        }
 
         ApplicationManager.getApplication().executeOnPooledThread {
             service.checkFirebaseCli()
             service.reloadGroups(quiet = true)
         }
-        toolWindow.contentManager.addContent(ContentFactory.getInstance().createContent(panel, null, false))
+    }
+
+    private fun withToolbar(actions: DefaultActionGroup, content: JComponent) = SimpleToolWindowPanel(true, true).apply {
+        setContent(content)
+        toolbar = ActionManager.getInstance().createActionToolbar("FirebasePublisher", actions, true)
+            .also { it.targetComponent = this }.component
     }
 }
 
@@ -83,6 +105,34 @@ private class RunAction(
 
     override fun actionPerformed(e: AnActionEvent) {
         e.service?.run(templateText.orEmpty(), pipeline, remember)
+    }
+}
+
+/** Publish to Google Play; production asks first. Off until a key is chosen. */
+private class PublishAction(private val panel: PlayPanel) :
+    AnAction("Build & Publish", "Build the release bundle and publish it to Google Play", AllIcons.Actions.Upload), DumbAware {
+    override fun getActionUpdateThread() = ActionUpdateThread.EDT // reads the form
+    override fun update(e: AnActionEvent) {
+        e.presentation.isEnabled = e.service?.isRunning == false && panel.hasKey
+    }
+
+    override fun actionPerformed(e: AnActionEvent) = panel.publish()
+}
+
+private class CheckAction(private val panel: TroubleshootingPanel) :
+    AnAction("Check Setup", "Check the project folder, Firebase CLI, Android SDK and devices; changes nothing", AllIcons.Actions.Checked), DumbAware {
+    override fun getActionUpdateThread() = ActionUpdateThread.EDT
+    override fun update(e: AnActionEvent) {
+        e.presentation.isEnabled = !panel.checking
+    }
+
+    override fun actionPerformed(e: AnActionEvent) = panel.check()
+}
+
+/** Opens [guide] in the Guides tab. */
+private class GuideAction(private val guide: Guide) : AnAction("Guide: ${guide.title}", null, AllIcons.Actions.Help), DumbAware {
+    override fun actionPerformed(e: AnActionEvent) {
+        e.service?.openGuide?.invoke(guide)
     }
 }
 

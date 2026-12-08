@@ -32,13 +32,15 @@ The plugin is a tool window, not an entry in the **Tools** menu. Open it in eith
 - **View → Tool Windows → Firebase Publisher**.
 - Click the **Firebase Publisher** icon (an upload arrow) on the right-hand sidebar.
 
-The toolbar has these controls, from left to right:
+The tool window has four tabs: **Build, Launch & Firebase**, **Google Play**, **Troubleshooting** and
+**Guides**. The **?** buttons open the matching guide.
+
+The toolbar of the first tab has these controls, from left to right:
 
 | Control | What it does |
 |---|---|
 | **Distribute** | Build the APK and upload it to Firebase App Distribution |
 | **Run on Device** | Build the APK, install it and launch it via `adb` |
-| **Clean** | `gradlew clean` plus stopping idle Gradle daemons, so the next build starts from scratch — use after changing `local.properties` |
 | **Stop** | Cancel the running task |
 | Project picker | Choose which configured project to build |
 | App picker | Choose the Firebase app (applicationId) to upload to |
@@ -83,6 +85,21 @@ Optional: click ✎ to give the project a friendlier name.
    release appears under **Published builds**.
 
 To try a build on your own device instead, click **Run on Device**.
+
+## Publish to Google Play
+
+Open the **Google Play** tab of the tool window. Until a service account key is chosen it shows the
+setup guide, which is also in the **Guides** tab. The flavor comes from the **Build, Launch &
+Firebase** tab; the build is always a release App Bundle. Start it with **Build & Publish** in the toolbar. Production asks whether to create a draft or roll out.
+
+## Troubleshooting tab
+
+- **Check Setup** checks the project folder, Firebase CLI and sign-in, App ID, Android SDK and devices.
+- **Clean** runs `gradlew clean` and stops idle Gradle daemons, so the next build starts from scratch.
+  Use it after changing `local.properties`.
+- **Restart adb** helps when a connected device is missing or offline.
+
+Common problems and their fixes are listed below the toolbar.
 
 ## Good to know
 

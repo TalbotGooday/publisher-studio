@@ -35,6 +35,15 @@ data class Project(
     val flavorGroups: Map<String, String> = emptyMap(),
     /** Webhooks fired by the Runner pipeline; stored per user, like everything in this file. */
     val hooks: List<Hook> = emptyList(),
+    /** Path to the Google Play service account's JSON key. Only the path is stored, never the key itself. */
+    val playKeyPath: String = "",
+    /** applicationId in Google Play; blank = the selected Firebase app's package (see [playPackageName]). */
+    val playPackage: String = "",
+    val playTrack: String = "internal",
+    /** Leave the release as a draft in Play Console instead of rolling it out. */
+    val playDraft: Boolean = false,
+    /** "What's new" in the store. Separate from [releaseNotes]: those are for testers, these can go public. */
+    val playNotes: String = "",
 )
 
 /** Pipeline moments a [Hook] can subscribe to. Sent lowercased as the payload's `event`. */

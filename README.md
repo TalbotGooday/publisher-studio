@@ -30,9 +30,16 @@
   - **Build & Launch** — білд, `adb install -r` на підключений девайс/емулятор і запуск застосунку
     (package + launcher activity читаються з APK через `aapt dump badging`);
   - **Distribute last APK** — завантажити останній зібраний APK без ребілду;
-  - **Clean** — `gradlew clean` і зупинка вільних (IDLE) Gradle daemon-ів, щоб наступний білд ішов з нуля —
+  - **Clean** (блок **Troubleshooting**) — `gradlew clean` і зупинка вільних (IDLE) Gradle daemon-ів, щоб наступний білд ішов з нуля —
     напр. після зміни `local.properties`.
+- **Troubleshooting** — **Check setup** перевіряє теку проєкту, Firebase CLI і вхід, App ID, Android SDK та девайси;
+  поруч **Clean**, **Restart adb** і список типових проблем.
 - **Published builds** — список релізів, уже завантажених у вибраний Firebase app; клік відкриває реліз у консолі.
+- **Google Play** — збирає release App Bundle (`bundle<Flavor>Release`) і публікує його у вибраний трек:
+  internal, closed (`alpha`), open (`beta`), production чи власний. Кожен розробник використовує свій ключ
+  service account; у `projects.json` зберігається лише шлях до нього. Production без підтвердження лишається чернеткою.
+- **Guides** — вбудовані інструкції. Новий туторіал: Markdown-файл у `core/src/main/resources/guides/` + рядок у
+  `guide/Guide.kt`; він з'явиться і в застосунку, і в плагіні.
 - Живий лог виконання з підсвіткою.
 - Індикатор наявності/версії `firebase` CLI.
 
@@ -72,6 +79,8 @@
 ./fbpub rename calendar "Calendar EU"                      # кастомне ім'я проєкту
 ./fbpub groups calendar                                   # групи тестерів із Firebase (* = вибрані)
 ./fbpub groups calendar --set qa,beta                     # зберегти вибір груп у проєкт
+./fbpub tracks calendar --key ~/keys/play.json            # треки Google Play, заодно перевірка доступу
+./fbpub play calendar --flavor beekeeper --track internal --notes "Що нового"   # білд AAB + публікація
 ./fbpub gui                                               # десктопний застосунок
 ```
 
@@ -80,6 +89,9 @@
 - `--type debug|release` (типово — з таска проєкту). `--no-build` бере останній зібраний APK без
   ребілда (для `distribute` і `launch`).
 - `launch` (аліас `run`) = `Build & Launch` з GUI: потребує `adb`/`aapt` і девайса в `adb devices`.
+- `play` бере ключ, package і трек із проєкту; `--key`, `--package`, `--track` змінюють їх разово. `--draft`
+  створює чернетку, а для production справжній реліз робить лише `--rollout`. Налаштування доступу:
+  [google-play.md](core/src/main/resources/guides/google-play.md).
 - Exit code 0 = успіх. Перший запуск сам збирає jar; `./fbpub --rebuild …` оновлює його після змін коду.
 
 Standalone jar: `core/build/cli/fbpub.jar` (~4 МБ, без Compose) — `./gradlew :core:cliJar`.
@@ -160,6 +172,8 @@ core/  (без Compose — спільне ядро, використовуєть
     ├── model/Store.kt           персистентність у ~/.firebase-publisher/projects.json
     ├── analyze/ProjectAnalyzer.kt  розбір google-services.json + productFlavors
     ├── build/Runner.kt          gradle build + пошук APK + firebase distribute (+ Node shim)
+    ├── build/Play.kt            Google Play Developer API (service account, edits, треки)
+    ├── guide/Guide.kt           вбудовані інструкції + міні-парсер Markdown
     └── cli/Main.kt              CLI-entrypoint `fbpub`
 app/   (Compose Desktop GUI, залежить від :core)
 └── com/fivesky/fbpublisher/

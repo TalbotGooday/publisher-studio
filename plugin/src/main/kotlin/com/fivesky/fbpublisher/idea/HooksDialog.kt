@@ -2,7 +2,9 @@ package com.fivesky.fbpublisher.idea
 
 import com.fivesky.fbpublisher.model.Hook
 import com.fivesky.fbpublisher.model.HookEvent
+import com.fivesky.fbpublisher.guide.Guide
 import com.intellij.openapi.ui.ComboBox
+import com.intellij.openapi.ui.DialogBuilder
 import com.intellij.openapi.ui.DialogWrapper
 import com.intellij.ui.DocumentAdapter
 import com.intellij.ui.IdeBorderFactory
@@ -13,6 +15,7 @@ import com.intellij.ui.dsl.builder.AlignX
 import com.intellij.ui.dsl.builder.AlignY
 import com.intellij.ui.dsl.builder.panel
 import com.intellij.ui.table.JBTable
+import com.intellij.util.ui.JBUI
 import javax.swing.DefaultCellEditor
 import javax.swing.JComponent
 import javax.swing.ListSelectionModel
@@ -106,6 +109,17 @@ class HooksDialog(ide: IdeProject, initial: List<Hook>) : DialogWrapper(ide) {
             row { label("Headers of the selected hook:") }
             row { cell(JBScrollPane(headers).apply { border = IdeBorderFactory.createBorder() }).align(AlignX.FILL) }
             row { comment("JSON body placeholders: {event} {project} {task} {appId} {message} {apk} {timestamp} — put them inside quotes.") }
+            row {
+                // A modal dialog covers the Guides tab, so the guide opens in its own window.
+                link("Guide with Telegram and Slack examples") {
+                    DialogBuilder(table).apply {
+                        setTitle(Guide.WEBHOOKS.title)
+                        setCenterPanel(guidePanel(Guide.WEBHOOKS).apply { preferredSize = JBUI.size(560, 600) })
+                        removeAllActions()
+                        addCloseButton()
+                    }.show()
+                }
+            }
             row { comment("Fired by Distribute / Run on Device, the desktop app and the fbpub CLI alike. A failing hook never fails the build.") }
         }.apply { preferredSize = java.awt.Dimension(820, 400) }
     }

@@ -40,3 +40,19 @@ fun Project.withVariant(
     if (notes != null) r = r.copy(releaseNotes = notes)
     return r
 }
+
+/** applicationId the Google Play upload targets. */
+val Project.playPackageName: String
+    get() = playPackage.trim().ifBlank { currentApp }
+
+private val BUNDLE_TASK = Regex("""(?<![A-Za-z])(?:assemble|bundle)(\w*?)(Release|Debug)\b""")
+
+/**
+ * [Project.gradleTask] turned into its release App Bundle task — Play takes no APKs and no debug
+ * builds. Module prefix and extra arguments stay. Null for a custom task we can't translate.
+ */
+val Project.bundleTask: String?
+    get() = if (BUNDLE_TASK.containsMatchIn(gradleTask)) BUNDLE_TASK.replace(gradleTask) { "bundle${it.groupValues[1]}Release" } else null
+
+/** Production reaches every user, so a rollout there needs an explicit go-ahead. Covers `wear:production` etc. */
+fun isProductionTrack(track: String): Boolean = track.trim().substringAfterLast(':') == "production"

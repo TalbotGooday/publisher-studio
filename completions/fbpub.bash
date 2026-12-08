@@ -35,7 +35,7 @@ _fbpub_positionals() {
     while [ "$i" -lt "$COMP_CWORD" ]; do
         w="${COMP_WORDS[$i]}"
         case "$w" in
-            --flavor|--type|--groups|--notes|--set|--app) i=$((i + 2)); continue ;;
+            --flavor|--type|--groups|--notes|--set|--app|--track|--key|--package) i=$((i + 2)); continue ;;
             --*) i=$((i + 1)); continue ;;
         esac
         printf '%s\n' "$w"
@@ -52,7 +52,7 @@ _fbpub() {
 
     # subcommand itself
     if [ "$COMP_CWORD" -eq 1 ]; then
-        COMPREPLY=( $(compgen -W "gui list info add flavors app rename groups build distribute dist launch run help" -- "$cur") )
+        COMPREPLY=( $(compgen -W "gui list info add flavors app rename groups build distribute dist launch run tracks play help" -- "$cur") )
         return
     fi
 
@@ -68,7 +68,11 @@ _fbpub() {
             local proj IFS=$'\n'
             proj="$(_fbpub_positionals | head -n1)"
             COMPREPLY=( $(compgen -W "$(_fbpub_flavors_for "$proj" apps)" -- "$cur") ); return ;;
-        --groups|--notes|--set)
+        --track)
+            COMPREPLY=( $(compgen -W "internal alpha beta production" -- "$cur") ); return ;;
+        --key)
+            COMPREPLY=( $(compgen -f -- "$cur") ); compopt -o filenames 2>/dev/null; return ;;
+        --groups|--notes|--set|--package)
             return ;;  # free text — nothing to suggest
     esac
 
@@ -89,7 +93,7 @@ _fbpub() {
             local IFS=$'\n'
             [ -z "$(_fbpub_positionals)" ] && COMPREPLY=( $(compgen -W "$(_fbpub_names)" -- "$cur") )
             return ;;
-        info|flavors|groups|build|distribute|dist|launch|run)
+        info|flavors|groups|build|distribute|dist|launch|run|tracks|play)
             local have IFS=$'\n'
             have="$(_fbpub_positionals | head -n1)"
             if [ -z "$have" ] && [[ "$cur" != --* ]]; then
@@ -99,6 +103,8 @@ _fbpub() {
                 case "$cmd" in
                     distribute|dist) flags="$flags --app --groups --notes --no-build" ;;
                     groups) flags="--set" ;;
+                    tracks) flags="--flavor --key --package" ;;
+                    play) flags="--flavor --track --notes --draft --rollout --key --package" ;;
                     launch|run) flags="$flags --no-build" ;;
                 esac
                 COMPREPLY=( $(compgen -W "$flags" -- "$cur") )

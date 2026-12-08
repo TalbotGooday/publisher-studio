@@ -1,11 +1,15 @@
 package com.fivesky.fbpublisher.idea
 
 import com.fivesky.fbpublisher.analyze.ProjectAnalyzer
+import com.fivesky.fbpublisher.build.Check
+import com.fivesky.fbpublisher.build.Doctor
 import com.fivesky.fbpublisher.build.Groups
 import com.fivesky.fbpublisher.build.LogLine
+import com.fivesky.fbpublisher.build.Play
 import com.fivesky.fbpublisher.build.ReleasePage
 import com.fivesky.fbpublisher.build.Releases
 import com.fivesky.fbpublisher.build.TesterGroup
+import com.fivesky.fbpublisher.guide.Guide
 import com.fivesky.fbpublisher.model.Hook
 import com.fivesky.fbpublisher.model.Store
 import com.fivesky.fbpublisher.model.currentBuildType
@@ -57,7 +61,10 @@ class FbpubService(private val ide: IdeProject, private val scope: CoroutineScop
         private set
 
     /** Called (on the EDT) when the selected project or its stored config changes. */
-    var onChanged: () -> Unit = {}
+    val onChanged = mutableListOf<() -> Unit>()
+
+    /** Shows a tutorial in the Guides tab; set by the tool window. Call on the EDT. */
+    var openGuide: (Guide) -> Unit = {}
 
     /** App ID picked in this session — beats a flavor's own App ID, like `fbpub --app`. */
     private var pickedAppId: String? = null
@@ -144,13 +151,31 @@ class FbpubService(private val ide: IdeProject, private val scope: CoroutineScop
                     "<code>npm install -g firebase-tools</code>, then run <code>firebase login</code>.",
                 NotificationType.WARNING,
             )
-            .addAction(NotificationAction.createSimple("Installation guide") { BrowserUtil.browse(CLI_DOCS) })
+            .addAction(NotificationAction.createSimple("Setup guide") { openGuide(Guide.FIREBASE) })
+            .addAction(NotificationAction.createSimple("Firebase CLI docs") { BrowserUtil.browse(CLI_DOCS) })
             .notify(ide)
     }
 
     /** Releases already uploaded to [appId]; [done] runs on a background thread. */
     fun loadReleases(appId: String, pageToken: String?, done: (Result<ReleasePage>) -> Unit) {
         scope.launch { done(Releases.list(appId, pageToken = pageToken)) }
+    }
+
+    /** Google Play tracks of [p]; [done] runs on a background thread. */
+    fun loadTracks(p: FbProject, done: (Result<List<String>>) -> Unit) {
+        scope.launch { done(Play().tracks(p)) }
+    }
+
+    /** Check the tools the pipelines need; [done] runs on a background thread. */
+    fun checkSetup(done: (List<Check>) -> Unit) {
+        val p = target() ?: FbProject(path = ide.basePath.orEmpty())
+        scope.launch { done(Doctor.check(p)) }
+    }
+
+    /** Change the stored project [id] (shared with the app and CLI); writes only on a real change. */
+    fun edit(id: String, change: (FbProject) -> FbProject) {
+        val p = Store.load().firstOrNull { it.id == id } ?: return
+        change(p).let { if (it != p) update(it) }
     }
 
     /** Like [current], but analyzes the open folder and saves it on first use. May touch the disk. */
@@ -169,9 +194,14 @@ class FbpubService(private val ide: IdeProject, private val scope: CoroutineScop
      * Run one Runner pipeline in the background, streaming its output into a Run tool window tab.
      * Refuses to start a second one — Gradle would just block on the same project lock anyway.
      * [remember] stores the variant, groups and notes as the project's defaults (shared with the
-     * app and CLI), so the next session starts from the last publish.
+     * app and CLI), so the next session starts from the last publish. [prepare] adjusts this run's target only.
      */
-    fun run(label: String, action: suspend (FbProject, (LogLine) -> Unit) -> Boolean, remember: Boolean = false) {
+    fun run(
+        label: String,
+        action: suspend (FbProject, (LogLine) -> Unit) -> Boolean,
+        remember: Boolean = false,
+        prepare: (FbProject) -> FbProject = { it },
+    ) {
         if (isRunning) {
             log(LogLine.Failure("A task is already running — stop it first"))
             return
@@ -179,7 +209,7 @@ class FbpubService(private val ide: IdeProject, private val scope: CoroutineScop
         val h = JobHandler()
         val console = TextConsoleBuilderFactory.getInstance().createBuilder(ide).console
         console.attachToProcess(h)
-        val descriptor = RunContentDescriptor(console, h, console.component, "Firebase: $label")
+        val descriptor = RunContentDescriptor(console, h, console.component, "Firebase Publisher: $label")
         RunContentManager.getInstance(ide)
             .showRunContent(DefaultRunExecutor.getRunExecutorInstance(), descriptor, lastRun)
         lastRun = descriptor
@@ -192,7 +222,7 @@ class FbpubService(private val ide: IdeProject, private val scope: CoroutineScop
             h.finish(false)
             return
         }
-        val target = target(config)!!
+        val target = prepare(target(config)!!)
         if (remember) {
             update(
                 config.copy(
@@ -287,7 +317,7 @@ class FbpubService(private val ide: IdeProject, private val scope: CoroutineScop
         changed()
     }
 
-    private fun changed() = ApplicationManager.getApplication().invokeLater({ onChanged() }, ide.disposed)
+    private fun changed() = ApplicationManager.getApplication().invokeLater({ onChanged.forEach { it() } }, ide.disposed)
 
     /** Into the running task's Run tab; outside a run, as an IDE notification. */
     fun log(line: LogLine) {

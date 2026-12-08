@@ -3,10 +3,13 @@ package com.fivesky.fbpublisher.cli
 import com.fivesky.fbpublisher.analyze.ProjectAnalyzer
 import com.fivesky.fbpublisher.build.Groups
 import com.fivesky.fbpublisher.build.LogLine
+import com.fivesky.fbpublisher.build.Play
 import com.fivesky.fbpublisher.build.Runner
 import com.fivesky.fbpublisher.model.Project
 import com.fivesky.fbpublisher.model.Store
+import com.fivesky.fbpublisher.model.bundleTask
 import com.fivesky.fbpublisher.model.currentApp
+import com.fivesky.fbpublisher.model.playPackageName
 import com.fivesky.fbpublisher.model.withVariant
 import kotlinx.coroutines.runBlocking
 import java.io.File
@@ -30,6 +33,8 @@ fun main(args: Array<String>) {
         "groups" -> exitProcess(cmdGroups(rest))
         "build" -> exitProcess(cmdRun(rest, distribute = false))
         "distribute", "dist" -> exitProcess(cmdRun(rest, distribute = true))
+        "tracks" -> exitProcess(cmdTracks(rest))
+        "play" -> exitProcess(cmdPlay(rest))
         "launch", "run" -> exitProcess(cmdLaunch(rest))
         "-h", "--help", "help" -> usage()
         else -> { System.err.println("Unknown command: ${args[0]}\n"); usage(); exitProcess(2) }
@@ -197,6 +202,46 @@ private fun cmdLaunch(args: List<String>): Int {
     return if (ok) 0 else 1
 }
 
+/** The project with the Google Play options of [o] applied, one-off. */
+private fun playTarget(name: String, o: Opts): Project {
+    val p = resolve(name)
+    return (o.flags["flavor"]?.let { p.withVariant(flavor = it) } ?: p).let {
+        it.copy(
+            playKeyPath = o.flags["key"]?.let { k -> File(k).absolutePath } ?: it.playKeyPath,
+            playPackage = o.flags["package"] ?: it.playPackage,
+            playTrack = o.flags["track"] ?: it.playTrack,
+            playNotes = o.flags["notes"] ?: it.playNotes,
+            playDraft = if ("rollout" in o.bools) false else it.playDraft || "draft" in o.bools,
+        )
+    }
+}
+
+/** List the app's Google Play tracks (* = selected); doubles as an access check. */
+private fun cmdTracks(args: List<String>): Int {
+    val o = Opts(args)
+    val p = playTarget(o.positional.firstOrNull() ?: return usageErr("fbpub tracks <name> [--flavor F] [--key FILE] [--package P]"), o)
+    val tracks = runBlocking { Play().tracks(p) }.getOrElse {
+        System.err.println("Google Play: ${it.message ?: it}")
+        return 1
+    }
+    tracks.forEach { println("${if (it == p.playTrack) "*" else " "} $it") }
+    return 0
+}
+
+private fun cmdPlay(args: List<String>): Int {
+    val o = Opts(args)
+    val name = o.positional.firstOrNull()
+        ?: return usageErr("fbpub play <name> [--flavor F] [--track T] [--notes N] [--draft | --rollout] [--key FILE] [--package P]")
+    if ("draft" in o.bools && "rollout" in o.bools) return usageErr("--draft and --rollout exclude each other")
+    val p = playTarget(name, o)
+    println("Project: ${p.name}")
+    println("Task:    ${p.bundleTask ?: p.gradleTask}")
+    println("Package: ${p.playPackageName.ifBlank { "(none — pass --package)" }}")
+    println("Track:   ${p.playTrack}")
+    println()
+    return if (runBlocking { Runner.buildAndPublish(p, rollout = "rollout" in o.bools, onLine = ::printLine) }) 0 else 1
+}
+
 // ---- helpers ----
 
 private fun resolve(name: String): Project {
@@ -248,6 +293,8 @@ private fun usage() {
           build <name> [opts]                      run the Gradle build only
           distribute <name> [opts]                 build, find the APK, upload to Firebase
           launch <name> [opts]                     build, install the APK on a device, and run it
+          tracks <name> [play opts]                list Google Play tracks (* = selected); checks access
+          play <name> [play opts]                  build the release App Bundle, publish it to Google Play
 
         Options (build/distribute/launch):
           --flavor <name>     product flavor  → task assemble<Flavor><Type> (also sets its appId)
@@ -257,10 +304,19 @@ private fun usage() {
           --notes <text>      release notes override        (distribute)
           --no-build          use the last built APK without rebuilding (distribute, launch)
 
+        Options (play/tracks; one-off, defaults come from the project):
+          --flavor <name>     product flavor  → task bundle<Flavor>Release
+          --track <name>      internal, alpha (closed), beta (open), production or a custom track
+          --notes <text>      "What's new", up to 500 characters
+          --draft             only create a draft release in Play Console
+          --rollout           release for real; production stays a draft without it
+          --key <file>        service account JSON key
+          --package <id>      applicationId in Google Play (default: the selected Firebase app)
+
         launch requires the Android SDK (adb + aapt) and a connected device/emulator.
 
         Projects live in ~/.firebase-publisher/projects.json (shared with the desktop app).
-        Requires: firebase CLI logged in (firebase login).
+        distribute requires the firebase CLI (firebase login); play requires a service account key.
         """.trimIndent(),
     )
 }
@@ -271,7 +327,7 @@ private class Opts(args: List<String>) {
     val flags = mutableMapOf<String, String>()
     val bools = mutableSetOf<String>()
 
-    private val booleanKeys = setOf("no-build")
+    private val booleanKeys = setOf("no-build", "draft", "rollout")
 
     init {
         var i = 0

@@ -2,6 +2,9 @@ package com.fivesky.fbpublisher.build
 
 import com.fivesky.fbpublisher.model.HookEvent
 import com.fivesky.fbpublisher.model.Project
+import com.fivesky.fbpublisher.model.bundleTask
+import com.fivesky.fbpublisher.model.isProductionTrack
+import com.fivesky.fbpublisher.model.playPackageName
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
@@ -171,7 +174,70 @@ object Runner {
         return stale
     }
 
-    private fun gradlew(project: Project): File? =
+    /**
+     * The App Bundle [Project.gradleTask] (a `bundle…` task) wrote: `<module>/build/outputs/bundle/<variant>/x.aab`.
+     * Publishing the wrong one is worse than failing, so the variant folder must match exactly and
+     * several modules producing the same variant is an error rather than a guess.
+     */
+    internal fun findBundle(project: Project, notBefore: Long): Result<File> = runCatching {
+        val root = File(project.path)
+        val (modulePath, variant) = Regex("""(\S*:)?bundle(\w+)""").find(project.gradleTask)?.destructured
+            ?: error("Not a bundle task: ${project.gradleTask}")
+        // ":us:app:bundleRelease" → us/app; a module remapped in settings.gradle falls back to the whole project.
+        val module = File(root, modulePath.trim(':').replace(':', '/')).takeIf { it.isDirectory } ?: root
+        val all = module.walkTopDown()
+            .onEnter { it.name != ".git" }
+            .filter {
+                it.isFile && it.extension.equals("aab", ignoreCase = true) &&
+                    it.parentFile.name.equals(variant, ignoreCase = true) &&
+                    it.invariantSeparatorsPath.contains("/outputs/bundle/")
+            }
+            .toList()
+        // An up-to-date task leaves the file untouched, so "nothing fresh" still means the existing one is right.
+        val bundles = all.filter { it.lastModified() >= notBefore - 5_000 }.ifEmpty { all }
+            .groupBy { it.parentFile }.values.map { dir -> dir.maxBy { it.lastModified() } }
+        when (bundles.size) {
+            0 -> error("No .aab found under build/outputs/bundle/${variant.replaceFirstChar { it.lowercase() }}")
+            1 -> bundles.single()
+            else -> error("Several modules built a bundle — name one in the Gradle task, e.g. :app:${project.gradleTask.substringAfterLast(':')}\n" +
+                bundles.joinToString("\n") { it.path })
+        }
+    }
+
+    /**
+     * Build the release App Bundle and publish it to [Project.playTrack] on Google Play.
+     * On a production track the release stays a draft unless [rollout] is set.
+     */
+    suspend fun buildAndPublish(project: Project, rollout: Boolean = false, play: Play = Play(), onLine: (LogLine) -> Unit): Boolean {
+        val track = project.playTrack.trim()
+        val draft = project.playDraft || isProductionTrack(track) && !rollout
+        suspend fun fail(message: String, aab: File? = null) =
+            report(project, HookEvent.UPLOAD_FAILED, LogLine.Failure(message), onLine, aab)
+
+        val task = project.bundleTask
+            ?: return fail("Can't turn '${project.gradleTask}' into a bundle task — use assemble<Flavor>Release or bundle<Flavor>Release")
+        if (track.isEmpty()) return fail("Choose a Google Play track")
+        if (project.playNotes.trim().length > Play.MAX_NOTES) return fail("\"What's new\" is longer than ${Play.MAX_NOTES} characters")
+
+        // Ask Play before the build: a wrong key or track shouldn't cost a ten-minute Gradle run.
+        onLine(LogLine.Info("Checking Google Play access for ${project.playPackageName.ifBlank { "(no package)" }}…"))
+        val tracks = play.tracks(project).getOrElse { return fail("Google Play: ${it.message ?: it}") }
+        if (track !in tracks && track !in Play.DEFAULT_TRACKS) return fail("No track '$track' in Google Play. Available: ${tracks.joinToString()}")
+
+        val bundled = project.copy(gradleTask = task)
+        val start = System.currentTimeMillis()
+        if (!build(bundled, onLine)) return false
+        val aab = withContext(Dispatchers.IO) { findBundle(bundled, start) }.getOrElse { return fail(it.message ?: it.toString()) }
+        onLine(LogLine.Info("Found bundle: ${aab.path}"))
+        val versionCode = play.publish(project, aab, draft, onLine)
+            .getOrElse { return fail("Google Play: ${it.message ?: it}", aab) }
+        return report(bundled, HookEvent.UPLOAD_SUCCEEDED, LogLine.Success(
+            if (draft) "Draft release $versionCode created in '$track' — roll it out in Play Console"
+            else "Release $versionCode sent to '$track' on Google Play",
+        ), onLine, aab)
+    }
+
+    internal fun gradlew(project: Project): File? =
         File(project.path, if (isWindows()) "gradlew.bat" else "gradlew").takeIf { it.exists() }?.apply { setExecutable(true) }
 
     /**
@@ -270,7 +336,7 @@ object Runner {
     }
 
     /** Resolve the Android SDK root from env or common install locations. */
-    private fun androidSdkRoot(): File? {
+    internal fun androidSdkRoot(): File? {
         val candidates = buildList {
             (System.getenv("ANDROID_HOME") ?: System.getenv("ANDROID_SDK_ROOT"))
                 ?.takeIf { it.isNotBlank() }?.let { add(File(it)) }
@@ -294,7 +360,7 @@ object Runner {
     }
 
     /** Newest aapt in the SDK build-tools, used to read an APK's package + launcher activity. */
-    private fun aaptBinary(): File? {
+    internal fun aaptBinary(): File? {
         val sdk = androidSdkRoot() ?: return null
         return File(sdk, "build-tools").listFiles()
             ?.filter { it.isDirectory }
@@ -321,12 +387,30 @@ object Runner {
     }
 
     /** Count devices/emulators reported by `adb devices` in the "device" (ready) state. */
-    private fun connectedDevices(adb: String): Int = runCatching {
+    internal fun connectedDevices(adb: String): Int = runCatching {
         val p = ProcessBuilder(adb, "devices").redirectErrorStream(true).start()
         val out = p.inputStream.bufferedReader().readText()
         p.waitFor()
         out.lineSequence().drop(1).map { it.trim() }.count { it.endsWith("\tdevice") }
     }.getOrDefault(0)
+
+    /** Restart the adb server — the usual cure for a device that is plugged in but missing or offline. */
+    suspend fun restartAdb(onLine: (LogLine) -> Unit): Boolean = withContext(Dispatchers.IO) {
+        val adb = adbBinary()
+        val home = File(System.getProperty("user.home"))
+        runCatching {
+            exec(listOf(adb, "kill-server"), home, onLine) // fails when no server runs, which is fine
+            currentCoroutineContext().ensureActive()
+            exec(listOf(adb, "start-server"), home, onLine).also { if (it == 0) exec(listOf(adb, "devices"), home, onLine) }
+        }.fold(
+            { code -> onLine(if (code == 0) LogLine.Success("adb restarted") else LogLine.Failure("adb didn't start (exit $code)")); code == 0 },
+            { e ->
+                currentCoroutineContext().ensureActive()
+                onLine(LogLine.Failure("Couldn't run adb: ${e.message}"))
+                false
+            },
+        )
+    }
 
     /** Install [apk] onto a connected device/emulator and launch it via adb. Returns true on success. */
     suspend fun installAndLaunch(project: Project, apk: File, onLine: (LogLine) -> Unit): Boolean =

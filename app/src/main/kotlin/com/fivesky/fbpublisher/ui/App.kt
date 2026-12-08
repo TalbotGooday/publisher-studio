@@ -79,7 +79,7 @@ import com.fivesky.fbpublisher.model.withVariant
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Build
 import androidx.compose.material.icons.filled.ArrowDropDown
-import androidx.compose.material.icons.filled.CleaningServices
+import androidx.compose.material.icons.filled.Healing
 import androidx.compose.material.icons.filled.CloudUpload
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Delete
@@ -137,7 +137,9 @@ import com.fivesky.fbpublisher.build.Runner
 import com.fivesky.fbpublisher.model.Hook
 import com.fivesky.fbpublisher.model.HookEvent
 import com.fivesky.fbpublisher.model.Project
+import com.fivesky.fbpublisher.model.bundleTask
 import com.fivesky.fbpublisher.model.currentApp
+import com.fivesky.fbpublisher.model.isProductionTrack
 import com.fivesky.fbpublisher.model.Store
 import com.fivesky.fbpublisher.build.TesterGroup
 import androidx.compose.material.icons.filled.FolderOpen
@@ -156,6 +158,12 @@ import com.fivesky.fbpublisher.ui.docking.DockPanelSpec
 import com.fivesky.fbpublisher.ui.docking.DockSide
 import com.fivesky.fbpublisher.ui.docking.DockWorkspaceLayout
 import com.fivesky.fbpublisher.ui.docking.rememberDockHostState
+import com.fivesky.fbpublisher.ui.docking.resolveDock
+import com.fivesky.fbpublisher.ui.docking.show
+import com.fivesky.fbpublisher.guide.Guide
+import androidx.compose.material.icons.automirrored.filled.HelpOutline
+import androidx.compose.material.icons.filled.Publish
+import androidx.compose.material.icons.filled.Shop
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.channels.Channel
@@ -165,16 +173,17 @@ import java.awt.datatransfer.DataFlavor
 import java.io.File
 
 /** The long-running pipelines a toolbar button can start; also the id of the active one. */
-enum class RunAction { BUILD, CLEAN, DISTRIBUTE, LAUNCH, DISTRIBUTE_EXISTING }
+enum class RunAction { BUILD, CLEAN, DISTRIBUTE, LAUNCH, DISTRIBUTE_EXISTING, PLAY, RESTART_ADB }
 
 /** Dockable blocks of the main window; [value] is the persisted id — don't rename. */
 private enum class Block(override val value: String) : DockPanelId {
     PROJECTS("projects"), SETTINGS("settings"), BUILD("build"), RELEASES("releases"), WEBHOOKS("webhooks"), OUTPUT("output"),
+    PLAY("play"), GUIDES("guides"), TROUBLESHOOTING("troubleshooting"),
 }
 
-/** First-run layout: projects full-height on the left, settings + published builds + webhooks on the right, log below. */
+/** First-run layout: projects full-height on the left, build + Google Play in the center, settings + published builds + webhooks on the right, log + troubleshooting below. */
 private val defaultDockLayout = DockWorkspaceLayout(
-    sizes = mapOf(DockSide.LEFT to .22f, DockSide.RIGHT to .34f, DockSide.BOTTOM to .32f),
+    sizes = mapOf(DockSide.LEFT to .17f, DockSide.RIGHT to .24f, DockSide.BOTTOM to .32f),
     cornerOwnership = DockCornerOwnership(topLeft = CornerOwner.VERTICAL, bottomLeft = CornerOwner.VERTICAL),
 )
 
@@ -193,6 +202,9 @@ fun App() = MaterialTheme(colorScheme = darkColorScheme()) {
     val logChannel = remember { Channel<LogLine>(Channel.UNLIMITED) }
     // Bumped to re-read the published builds: the Refresh button, or a finished upload.
     var releasesTick by remember { mutableStateOf(0) }
+    val dock = rememberDockHostState("main", defaultDockLayout)
+    var guide by remember { mutableStateOf(Guide.FIREBASE) }
+    var confirmProduction by remember { mutableStateOf(false) }
     var pendingDelete by remember { mutableStateOf<Project?>(null) }
 
     // Drain the log channel onto Compose state, preserving order.
@@ -258,6 +270,8 @@ fun App() = MaterialTheme(colorScheme = darkColorScheme()) {
             }
         }
     }
+
+    fun publish(rollout: Boolean) = run(RunAction.PLAY) { p, onLine -> Runner.buildAndPublish(p, rollout, onLine = onLine) }
 
     // Analyze dropped folders and add project configs (Firebase App ID from google-services.json).
     fun addFromFolders(files: List<File>) {
@@ -328,7 +342,13 @@ fun App() = MaterialTheme(colorScheme = darkColorScheme()) {
     val clipboard = LocalClipboardManager.current
     val onChange: (Project) -> Unit = { draft = it }
 
-    val blocks = listOf(
+    lateinit var blocks: List<DockPanelSpec>
+    fun openGuide(g: Guide) {
+        guide = g
+        dock.show(blocks.resolveDock(dock.layout), Block.GUIDES.value)
+    }
+
+    blocks = listOf(
         DockPanelSpec(
             Block.PROJECTS, "Projects", DockSide.LEFT, Icons.Default.FolderOpen,
             toolbar = {
@@ -344,21 +364,25 @@ fun App() = MaterialTheme(colorScheme = darkColorScheme()) {
                 }
             },
         ) {
-            ProjectList(projects, selectedId, enabled = !running, onSelect = ::select, onOpen = ::openFolder, onDelete = { pendingDelete = it })
+            ProjectList(projects, selectedId, enabled = !running, onSelect = ::select, onOpen = ::openFolder, onDelete = { pendingDelete = it }, onSetup = { openGuide(Guide.FIREBASE) })
         },
         DockPanelSpec(
-            Block.BUILD, "Build & Firebase", DockSide.CENTER, Icons.Default.Build,
+            Block.BUILD, "Build, Launch & Firebase", DockSide.CENTER, Icons.Default.Build,
             toolbar = {
                 val hasDraft = draft != null
+                DockBarAction(Icons.AutoMirrored.Filled.HelpOutline, "Firebase guide") { openGuide(Guide.FIREBASE) }
                 RunHeaderAction("Build", Icons.Default.Build, RunAction.BUILD, activeAction, hasDraft, { run(RunAction.BUILD, Runner::build) }) { runJob?.cancel() }
                 RunHeaderAction("Build & Launch", Icons.Default.PhoneAndroid, RunAction.LAUNCH, activeAction, hasDraft, { run(RunAction.LAUNCH, Runner::buildAndLaunch) }) { runJob?.cancel() }
                 RunHeaderAction("Build & Distribute", Icons.Default.PlayArrow, RunAction.DISTRIBUTE, activeAction, hasDraft, { run(RunAction.DISTRIBUTE, Runner::buildAndDistribute) }) { runJob?.cancel() }
                 RunHeaderAction("Distribute last APK", Icons.Default.CloudUpload, RunAction.DISTRIBUTE_EXISTING, activeAction, hasDraft, { run(RunAction.DISTRIBUTE_EXISTING, Runner::distributeExisting) }) { runJob?.cancel() }
-                RunHeaderAction("Clean", Icons.Default.CleaningServices, RunAction.CLEAN, activeAction, hasDraft, { run(RunAction.CLEAN, Runner::clean) }) { runJob?.cancel() }
                 DockBarAction(Icons.Default.Save, "Save project", enabled = hasDraft && !running) { saveDraft() }
             },
         ) {
-            withDraft { d -> BuildBlock(d, enabled = !running, onChange = onChange, onDetectFlavors = { detectFlavors(d) }) }
+            // First run: nothing to configure yet, so explain how to start.
+            if (projects.isEmpty()) Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) { GuideView(Guide.FIREBASE) }
+            else withDraft { d ->
+                BuildBlock(d, enabled = !running, onChange = onChange, onDetectFlavors = { detectFlavors(d) }, onHelp = { openGuide(Guide.VARIANTS) })
+            }
         },
         DockPanelSpec(
             Block.SETTINGS, "Project Settings", DockSide.RIGHT, Icons.Default.Settings,
@@ -372,22 +396,56 @@ fun App() = MaterialTheme(colorScheme = darkColorScheme()) {
         ) {
             withDraft { d -> ReleasesBlock(d.firebaseAppId, releasesTick) }
         },
-        DockPanelSpec(Block.WEBHOOKS, "Webhooks", DockSide.RIGHT, Icons.Default.Webhook) {
+        DockPanelSpec(
+            Block.PLAY, "Google Play", DockSide.CENTER, Icons.Default.Shop,
+            toolbar = {
+                DockBarAction(Icons.AutoMirrored.Filled.HelpOutline, "Setup guide") { openGuide(Guide.GOOGLE_PLAY) }
+                RunHeaderAction(
+                    "Build & Publish", Icons.Default.Publish, RunAction.PLAY, activeAction,
+                    enabled = draft?.let { it.playKeyPath.isNotBlank() && it.bundleTask != null } == true,
+                    onRun = { draft?.let { if (isProductionTrack(it.playTrack) && !it.playDraft) confirmProduction = true else publish(false) } },
+                ) { runJob?.cancel() }
+                DockBarAction(Icons.Default.Save, "Save project", enabled = draft != null && !running) { saveDraft() }
+            },
+        ) {
+            withDraft { d -> PlayBlock(d, running, onChange) }
+        },
+        // Slides out at full height; can be docked from its menu.
+        DockPanelSpec(Block.GUIDES, "Guides", DockSide.RIGHT, Icons.AutoMirrored.Filled.HelpOutline, sheet = true) {
+            GuidesBlock(guide) { guide = it }
+        },
+        DockPanelSpec(
+            Block.WEBHOOKS, "Webhooks", DockSide.RIGHT, Icons.Default.Webhook,
+            toolbar = { DockBarAction(Icons.AutoMirrored.Filled.HelpOutline, "Webhooks guide") { openGuide(Guide.WEBHOOKS) } },
+        ) {
             withDraft { d ->
                 Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
                     HooksEditor(d, enabled = !running, onChange = onChange)
+                    if (d.hooks.isEmpty()) GuideView(Guide.WEBHOOKS)
                 }
             }
         },
         DockPanelSpec(
             Block.OUTPUT, "Output", DockSide.BOTTOM, Icons.Default.Terminal,
             toolbar = {
+                DockBarAction(Icons.AutoMirrored.Filled.HelpOutline, "Troubleshooting") { dock.show(blocks.resolveDock(dock.layout), Block.TROUBLESHOOTING.value) }
                 DockBarAction(Icons.Default.ContentCopy, "Copy log", enabled = log.isNotEmpty()) {
                     clipboard.setText(AnnotatedString(log.joinToString("\n") { it.text }))
                 }
                 TextAction("Clear", Icons.Default.Delete, enabled = log.isNotEmpty()) { log.clear() }
             },
         ) { LogPane(log, Modifier.fillMaxSize()) },
+        // Next to the log: that's where a failure shows up.
+        DockPanelSpec(Block.TROUBLESHOOTING, "Troubleshooting", DockSide.BOTTOM, Icons.Default.Healing, weight = .7f) {
+            withDraft { d ->
+                TroubleshootingBlock(
+                    d, running, activeAction,
+                    onClean = { run(RunAction.CLEAN, Runner::clean) },
+                    onRestartAdb = { run(RunAction.RESTART_ADB) { _, onLine -> Runner.restartAdb(onLine) } },
+                    onCancel = { runJob?.cancel() },
+                )
+            }
+        },
     )
 
     Surface(
@@ -401,7 +459,7 @@ fun App() = MaterialTheme(colorScheme = darkColorScheme()) {
                 hostId = "main",
                 panels = blocks,
                 modifier = Modifier.fillMaxSize(),
-                state = rememberDockHostState("main", defaultDockLayout),
+                state = dock,
             ) {
                 Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                     Text("Open a block from the left rail", color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -431,6 +489,8 @@ fun App() = MaterialTheme(colorScheme = darkColorScheme()) {
             }
         }
     }
+
+    if (confirmProduction) draft?.let { ProductionDialog(it, ::publish) { confirmProduction = false } }
 
     pendingDelete?.let { p ->
         AlertDialog(
@@ -462,6 +522,7 @@ private fun ProjectList(
     onSelect: (Project) -> Unit,
     onOpen: (Project) -> Unit,
     onDelete: (Project) -> Unit,
+    onSetup: () -> Unit,
 ) {
     Column(Modifier.fillMaxSize()) {
         LazyColumn(Modifier.weight(1f)) {
@@ -472,7 +533,7 @@ private fun ProjectList(
             item { DropHint() }
         }
         HorizontalDivider(Modifier.padding(vertical = 8.dp))
-        FirebaseStatus()
+        FirebaseStatus(onSetup)
     }
 }
 
@@ -532,11 +593,11 @@ private fun ProjectIcon(project: Project, modifier: Modifier) {
         ?: Icon(Icons.Outlined.Folder, contentDescription = null, modifier.padding(4.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
 }
 
-/** Native file chooser for [project]'s icon; null when cancelled. */
-private fun chooseIcon(project: Project): File? {
-    val dialog = FileDialog(null as Frame?, "Choose app icon", FileDialog.LOAD).apply {
-        directory = project.iconFile()?.parent ?: project.path
-        setFilenameFilter { _, name -> name.substringAfterLast('.').lowercase() in setOf("png", "webp", "jpg", "jpeg") }
+/** Native file chooser; null when cancelled. */
+internal fun chooseFile(title: String, dir: String, extensions: Set<String>): File? {
+    val dialog = FileDialog(null as Frame?, title, FileDialog.LOAD).apply {
+        directory = dir.ifBlank { null }
+        setFilenameFilter { _, name -> name.substringAfterLast('.').lowercase() in extensions }
         isVisible = true // blocks until closed
     }
     return dialog.file?.let { File(dialog.directory, it) }
@@ -586,7 +647,7 @@ private fun SettingsBlock(draft: Project, onChange: (Project) -> Unit) {
             leading = { ProjectIcon(draft, Modifier.padding(end = 8.dp).size(20.dp)) },
             trailing = {
                 DockBarAction(Icons.Default.FolderOpen, "Choose icon…") {
-                    chooseIcon(draft)?.let { onChange(draft.copy(icon = draft.iconPath(it))) }
+                    chooseFile("Choose app icon", draft.iconFile()?.parent ?: draft.path, setOf("png", "webp", "jpg", "jpeg"))?.let { onChange(draft.copy(icon = draft.iconPath(it))) }
                 }
             },
         ) { onChange(draft.copy(icon = it)) }
@@ -595,12 +656,15 @@ private fun SettingsBlock(draft: Project, onChange: (Project) -> Unit) {
 
 /** What to build, where the APK goes, and what testers are told. */
 @Composable
-private fun BuildBlock(draft: Project, enabled: Boolean, onChange: (Project) -> Unit, onDetectFlavors: () -> Unit) {
+private fun BuildBlock(draft: Project, enabled: Boolean, onChange: (Project) -> Unit, onDetectFlavors: () -> Unit, onHelp: () -> Unit) {
     Column(
         Modifier.fillMaxSize().verticalScroll(rememberScrollState()),
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
-        SectionCard("Build configuration", { TextAction("Rescan variants", Icons.Default.Refresh, enabled, onDetectFlavors) }) {
+        SectionCard("Build configuration", {
+            TextAction("Rescan variants", Icons.Default.Refresh, enabled, onDetectFlavors)
+            DockBarAction(Icons.AutoMirrored.Filled.HelpOutline, "Flavors guide", onClick = onHelp)
+        }) {
             VariantPicker(draft, enabled, onChange)
             Field("Gradle task", draft.gradleTask, mono = true, inline = true) { onChange(draft.copy(gradleTask = it)) }
             AdvancedBuildOptions(draft, onChange)
@@ -998,9 +1062,10 @@ private fun colorFor(line: LogLine): Color = when (line) {
 }
 
 @Composable
-private fun FirebaseStatus() {
+private fun FirebaseStatus(onSetup: () -> Unit) {
     var status by remember { mutableStateOf("Checking firebase CLI…") }
     var ok by remember { mutableStateOf(false) }
+    var checked by remember { mutableStateOf(false) }
     LaunchedEffect(Unit) {
         val result = runCatching {
             val pb = ProcessBuilder(Runner.firebaseBinary(), "--version").redirectErrorStream(true)
@@ -1022,10 +1087,12 @@ private fun FirebaseStatus() {
             ok = false
             status = "Firebase CLI not found — run: npm i -g firebase-tools"
         }
+        checked = true
     }
     Text(
         status,
         style = MaterialTheme.typography.bodySmall,
         color = if (ok) Color(0xFF6BD98A) else Color(0xFFFFB86B),
     )
+    if (checked && !ok) TextAction("Setup guide", Icons.AutoMirrored.Filled.HelpOutline, onClick = onSetup)
 }
