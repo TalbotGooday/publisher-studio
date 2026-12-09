@@ -81,11 +81,12 @@ import com.fivesky.fbpublisher.model.withVariant
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Build
 import androidx.compose.material.icons.filled.ArrowDropDown
+import androidx.compose.material.icons.filled.PhoneAndroid
+import androidx.compose.material.icons.filled.Send
 import androidx.compose.material.icons.filled.Healing
 import androidx.compose.material.icons.filled.CloudUpload
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Delete
-import androidx.compose.material.icons.filled.PhoneAndroid
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.Refresh
@@ -160,6 +161,7 @@ import androidx.compose.material3.HorizontalDivider
 import com.fivesky.fbpublisher.ui.docking.CornerOwner
 import com.fivesky.fbpublisher.ui.docking.DockBarAction
 import com.fivesky.fbpublisher.ui.docking.DockTooltip
+import com.fivesky.fbpublisher.ui.docking.DockMenuItem
 import com.fivesky.fbpublisher.ui.docking.DockCornerOwnership
 import com.fivesky.fbpublisher.ui.docking.DockHost
 import com.fivesky.fbpublisher.ui.docking.DockPanelId
@@ -412,10 +414,23 @@ fun App() = MaterialTheme(colorScheme = darkColorScheme()) {
             toolbar = {
                 val hasDraft = draft != null
                 DockBarAction(Icons.AutoMirrored.Filled.HelpOutline, str("guide.open_firebase")) { openGuide(Guide.FIREBASE) }
-                RunHeaderAction(str("action.build"), Icons.Default.Build, RunAction.BUILD, activeAction, hasDraft, { run(RunAction.BUILD, Runner::build) }) { shownRun.job?.cancel() }
-                RunHeaderAction(str("action.launch"), Icons.Default.PhoneAndroid, RunAction.LAUNCH, activeAction, hasDraft, { run(RunAction.LAUNCH, Runner::buildAndLaunch) }) { shownRun.job?.cancel() }
-                RunHeaderAction(str("action.distribute"), Icons.Default.PlayArrow, RunAction.DISTRIBUTE, activeAction, hasDraft, { run(RunAction.DISTRIBUTE, Runner::buildAndDistribute) }) { shownRun.job?.cancel() }
-                RunHeaderAction(str("action.distribute_last"), Icons.Default.CloudUpload, RunAction.DISTRIBUTE_EXISTING, activeAction, hasDraft, { run(RunAction.DISTRIBUTE_EXISTING, Runner::distributeExisting) }) { shownRun.job?.cancel() }
+                RunPlayAction(
+                    listOf(
+                        Triple(RunAction.LAUNCH, str("action.launch"), Icons.Default.PhoneAndroid),
+                        Triple(RunAction.BUILD, str("action.build"), Icons.Default.Build),
+                        Triple(RunAction.DISTRIBUTE, str("action.distribute"), Icons.Default.Send),
+                        Triple(RunAction.DISTRIBUTE_EXISTING, str("action.distribute_last"), Icons.Default.CloudUpload),
+                    ),
+                    activeAction, hasDraft,
+                    onRun = {
+                        when (it) {
+                            RunAction.BUILD -> run(it, Runner::build)
+                            RunAction.DISTRIBUTE -> run(it, Runner::buildAndDistribute)
+                            RunAction.DISTRIBUTE_EXISTING -> run(it, Runner::distributeExisting)
+                            else -> run(RunAction.LAUNCH, Runner::buildAndLaunch)
+                        }
+                    },
+                ) { shownRun.job?.cancel() }
                 DockBarAction(Icons.Default.Save, str("project.save"), enabled = hasDraft && !running) { saveDraft() }
             },
         ) {
@@ -441,8 +456,8 @@ fun App() = MaterialTheme(colorScheme = darkColorScheme()) {
             Block.PLAY, "Google Play", DockSide.CENTER, Icons.Default.Shop,
             toolbar = {
                 DockBarAction(Icons.AutoMirrored.Filled.HelpOutline, str("guide.open_setup")) { openGuide(Guide.GOOGLE_PLAY) }
-                RunHeaderAction(
-                    str("action.publish"), Icons.Default.Publish, RunAction.PLAY, activeAction,
+                RunPlayAction(
+                    listOf(Triple(RunAction.PLAY, str("action.publish"), Icons.Default.Publish)), activeAction,
                     enabled = draft?.let { it.playKeyPath.isNotBlank() && it.bundleTask != null } == true,
                     onRun = { draft?.let { if (isProductionTrack(it.playTrack) && !it.playDraft) confirmProduction = true else publish(false) } },
                 ) { shownRun.job?.cancel() }
@@ -879,6 +894,32 @@ private fun RunHeaderAction(
                 CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp, color = MaterialTheme.colorScheme.error)
                 Icon(Icons.Default.Stop, str("action.cancel_running", label), Modifier.size(10.dp), tint = MaterialTheme.colorScheme.error)
             }
+        }
+    }
+}
+
+/** Green play button (as in Android Studio) opening a menu of run actions; a cancel spinner while one of them runs. */
+@Composable
+private fun RunPlayAction(
+    actions: List<Triple<RunAction, String, ImageVector>>,
+    activeAction: RunAction?,
+    enabled: Boolean,
+    onRun: (RunAction) -> Unit,
+    onCancel: () -> Unit,
+) {
+    actions.firstOrNull { it.first == activeAction }?.let { (a, label, icon) ->
+        return RunHeaderAction(label, icon, a, activeAction, enabled, {}, onCancel)
+    }
+    var menu by remember { mutableStateOf(false) }
+    val on = enabled && activeAction == null
+    Box {
+        DockTooltip(str("action.run")) {
+            IconButton({ menu = true }, Modifier.size(24.dp), enabled = on) {
+                Icon(Icons.Default.PlayArrow, str("action.run"), Modifier.size(18.dp), tint = if (on) Color(0xFF59A869) else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = .38f))
+            }
+        }
+        DropdownMenu(menu, onDismissRequest = { menu = false }) {
+            actions.forEach { (a, label, icon) -> DockMenuItem(label, { menu = false; onRun(a) }, leadingIcon = icon) }
         }
     }
 }

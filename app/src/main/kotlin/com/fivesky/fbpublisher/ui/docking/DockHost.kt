@@ -206,7 +206,7 @@ internal fun DockBarAction(icon: ImageVector, label: String, enabled: Boolean = 
 }
 
 @Composable
-private fun DockMenuItem(
+internal fun DockMenuItem(
     text: String,
     onClick: () -> Unit,
     enabled: Boolean = true,
