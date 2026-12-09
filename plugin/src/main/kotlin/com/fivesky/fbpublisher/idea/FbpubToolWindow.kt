@@ -40,7 +40,28 @@ class FbpubToolWindowFactory : ToolWindowFactory, DumbAware {
 
         val actions = DefaultActionGroup(
             RunAction(str("ide.distribute"), str("ide.distribute.about"), AllIcons.Actions.Upload, Runner::buildAndDistribute, remember = true),
-            RunAction(str("ide.launch"), str("ide.launch.about"), AllIcons.Actions.Execute, Runner::buildAndLaunch),
+            RunAction(str("ide.launch"), str("ide.launch.about"), AllIcons.Actions.Execute, { p, onLine ->
+                val chooseDevice: suspend (List<Runner.Device>) -> Runner.Device? = { devices ->
+                    var picked = -1
+                    ApplicationManager.getApplication().invokeAndWait {
+                        val names = devices.map { "${it.name} (${it.serial})" }.toTypedArray()
+                        picked = Messages.showChooseDialog(
+                            project, str("run.choose_device"), str("ide.launch"), Messages.getQuestionIcon(), names, names[0],
+                        )
+                    }
+                    devices.getOrNull(picked)
+                }
+                Runner.buildAndLaunch(p, onLine, chooseDevice) { pkg ->
+                    var ok = false
+                    ApplicationManager.getApplication().invokeAndWait {
+                        ok = Messages.showYesNoDialog(
+                            project, str("run.incompatible_text", pkg), str("run.incompatible_title"),
+                            str("run.uninstall_install"), str("common.cancel"), Messages.getWarningIcon(),
+                        ) == Messages.YES
+                    }
+                    ok
+                }
+            }),
             StopAction(),
             Separator(),
             ProjectAction(),

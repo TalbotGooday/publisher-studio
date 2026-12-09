@@ -387,13 +387,49 @@ object Runner {
         }.getOrNull()
     }
 
-    /** Count devices/emulators reported by `adb devices` in the "device" (ready) state. */
-    internal fun connectedDevices(adb: String): Int = runCatching {
-        val p = ProcessBuilder(adb, "devices").redirectErrorStream(true).start()
+    /** A ready device/emulator: its adb serial and a name to show (the model, else the serial). */
+    data class Device(val serial: String, val name: String)
+
+    /** Devices/emulators reported by `adb devices -l` in the "device" (ready) state. */
+    fun devices(adb: String = adbBinary()): List<Device> = runCatching {
+        val p = ProcessBuilder(adb, "devices", "-l").redirectErrorStream(true).start()
         val out = p.inputStream.bufferedReader().readText()
         p.waitFor()
-        out.lineSequence().drop(1).map { it.trim() }.count { it.endsWith("\tdevice") }
-    }.getOrDefault(0)
+        parseDevices(out)
+    }.getOrDefault(emptyList())
+
+    internal fun parseDevices(out: String): List<Device> = out.lineSequence().drop(1)
+        .map { it.trim().split(Regex("\\s+")) }
+        .filter { it.size >= 2 && it[1] == "device" }
+        .map { cols ->
+            val model = cols.firstOrNull { it.startsWith("model:") }?.removePrefix("model:")?.replace('_', ' ')
+            Device(cols[0], model ?: cols[0])
+        }
+        .toList()
+
+    internal fun connectedDevices(adb: String): Int = devices(adb).size
+
+    /**
+     * The serial to install on: the only device, or the one [chooseDevice] picks when there are
+     * several. Null (already reported) when none is connected or the choice was cancelled.
+     */
+    private suspend fun pickDevice(
+        project: Project,
+        adb: String,
+        onLine: (LogLine) -> Unit,
+        chooseDevice: suspend (List<Device>) -> Device?,
+        apk: File? = null,
+    ): String? {
+        val all = devices(adb)
+        val device = when (all.size) {
+            0 -> null.also { report(project, HookEvent.LAUNCH_FAILED, LogLine.Failure(str("run.no_device")), onLine, apk) }
+            1 -> all[0]
+            else -> chooseDevice(all)
+                ?: null.also { report(project, HookEvent.LAUNCH_FAILED, LogLine.Failure(str("run.no_device_chosen")), onLine, apk) }
+        }
+        device?.let { onLine(LogLine.Info(str("run.device", it.name, it.serial))) }
+        return device?.serial
+    }
 
     /** Restart the adb server — the usual cure for a device that is plugged in but missing or offline. */
     suspend fun restartAdb(onLine: (LogLine) -> Unit): Boolean = withContext(Dispatchers.IO) {
@@ -413,20 +449,50 @@ object Runner {
         )
     }
 
-    /** Install [apk] onto a connected device/emulator and launch it via adb. Returns true on success. */
-    suspend fun installAndLaunch(project: Project, apk: File, onLine: (LogLine) -> Unit): Boolean =
-        withContext(Dispatchers.IO) {
-            val adb = adbBinary()
-            val dir = File(project.path)
+    /**
+     * Install [apk] onto a connected device/emulator and launch it via adb. Returns true on success.
+     * With several devices [chooseDevice] picks one (null cancels). On INSTALL_FAILED_UPDATE_INCOMPATIBLE
+     * (signature mismatch) asks [confirmUninstall] with the package name; on yes uninstalls the old
+     * build (its data goes too) and installs again.
+     */
+    suspend fun installAndLaunch(
+        project: Project,
+        apk: File,
+        onLine: (LogLine) -> Unit,
+        chooseDevice: suspend (List<Device>) -> Device? = { null },
+        confirmUninstall: suspend (packageName: String) -> Boolean = { false },
+    ): Boolean {
+        val serial = withContext(Dispatchers.IO) { pickDevice(project, adbBinary(), onLine, chooseDevice, apk) }
+            ?: return false
+        return installOn(serial, project, apk, onLine, confirmUninstall)
+    }
 
-            if (connectedDevices(adb) == 0) {
-                return@withContext report(project, HookEvent.LAUNCH_FAILED,
-                    LogLine.Failure(str("run.no_device")), onLine, apk)
-            }
+    private suspend fun installOn(
+        serial: String,
+        project: Project,
+        apk: File,
+        onLine: (LogLine) -> Unit,
+        confirmUninstall: suspend (packageName: String) -> Boolean,
+    ): Boolean =
+        withContext(Dispatchers.IO) {
+            val adbPath = adbBinary()
+            val dir = File(project.path)
+            fun adb(vararg args: String) = listOf(adbPath, "-s", serial, *args)
 
             onLine(LogLine.Info(str("run.installing", apk.name)))
-            val installCode = exec(listOf(adb, "install", "-r", apk.absolutePath), dir, onLine)
+            val install = adb("install", "-r", apk.absolutePath)
+            var incompatible = false
+            var installCode = exec(install, dir, onLine = { line ->
+                if (line is LogLine.Out && "INSTALL_FAILED_UPDATE_INCOMPATIBLE" in line.text) incompatible = true
+                onLine(line)
+            })
             currentCoroutineContext().ensureActive()
+            val pkg = if (installCode != 0 && incompatible) readApkLaunchInfo(apk)?.packageName else null
+            if (pkg != null && confirmUninstall(pkg)) {
+                onLine(LogLine.Info(str("run.uninstalling", pkg)))
+                if (exec(adb("uninstall", pkg), dir, onLine) == 0) installCode = exec(install, dir, onLine)
+                currentCoroutineContext().ensureActive()
+            }
             if (installCode != 0) {
                 return@withContext report(project, HookEvent.LAUNCH_FAILED, LogLine.Failure(str("run.install_failed")), onLine, apk)
             }
@@ -439,24 +505,31 @@ object Runner {
 
             onLine(LogLine.Info(str("run.launching", info.packageName)))
             val launchCmd = if (info.launchActivity != null) {
-                listOf(adb, "shell", "am", "start", "-n", "${info.packageName}/${info.launchActivity}")
+                adb("shell", "am", "start", "-n", "${info.packageName}/${info.launchActivity}")
             } else {
                 // Fall back to the launcher intent when the manifest has no explicit launchable activity.
-                listOf(adb, "shell", "monkey", "-p", info.packageName, "-c", "android.intent.category.LAUNCHER", "1")
+                adb("shell", "monkey", "-p", info.packageName, "-c", "android.intent.category.LAUNCHER", "1")
             }
             if (exec(launchCmd, dir, onLine) == 0) report(project, HookEvent.LAUNCHED, LogLine.Success(str("run.launched", info.packageName)), onLine, apk)
             else report(project, HookEvent.LAUNCH_FAILED, LogLine.Failure(str("run.launch_failed")), onLine, apk)
         }
 
-    /** Build, locate the APK, then install and launch it on a device/emulator. */
-    suspend fun buildAndLaunch(project: Project, onLine: (LogLine) -> Unit): Boolean {
+    /** Pick the device first (so nobody has to wait out the build to answer), build, then install and launch. */
+    suspend fun buildAndLaunch(
+        project: Project,
+        onLine: (LogLine) -> Unit,
+        chooseDevice: suspend (List<Device>) -> Device? = { null },
+        confirmUninstall: suspend (packageName: String) -> Boolean = { false },
+    ): Boolean {
+        val serial = withContext(Dispatchers.IO) { pickDevice(project, adbBinary(), onLine, chooseDevice) }
+            ?: return false
         val start = System.currentTimeMillis()
         if (!build(project, onLine)) return false
         val apk = locateBuiltApk(project, start, onLine)
             ?: return report(project, HookEvent.LAUNCH_FAILED,
                 LogLine.Failure(str("run.no_apk")), onLine)
         onLine(LogLine.Info(str("run.found_apk", apk.path)))
-        return installAndLaunch(project, apk, onLine)
+        return installOn(serial, project, apk, onLine, confirmUninstall)
     }
 
     private fun isWindows() = System.getProperty("os.name").lowercase().contains("win")

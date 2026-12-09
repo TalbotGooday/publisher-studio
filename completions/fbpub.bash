@@ -68,6 +68,8 @@ _fbpub() {
             local proj IFS=$'\n'
             proj="$(_fbpub_positionals | head -n1)"
             COMPREPLY=( $(compgen -W "$(_fbpub_flavors_for "$proj" apps)" -- "$cur") ); return ;;
+        --device)
+            COMPREPLY=( $(compgen -W "$(adb devices 2>/dev/null | awk 'NR>1 && $2=="device" {print $1}')" -- "$cur") ); return ;;
         --track)
             COMPREPLY=( $(compgen -W "internal alpha beta production" -- "$cur") ); return ;;
         --key)
@@ -105,7 +107,7 @@ _fbpub() {
                     groups) flags="--set" ;;
                     tracks) flags="--flavor --key --package" ;;
                     play) flags="--flavor --track --notes --draft --rollout --key --package" ;;
-                    launch|run) flags="$flags --no-build" ;;
+                    launch|run) flags="$flags --device --no-build" ;;
                 esac
                 COMPREPLY=( $(compgen -W "$flags" -- "$cur") )
             fi

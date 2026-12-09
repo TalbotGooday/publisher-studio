@@ -39,6 +39,8 @@ import org.jetbrains.skia.Image as SkiaImage
 import java.awt.Desktop
 import java.awt.FileDialog
 import java.awt.Frame
+import androidx.compose.material3.TextButton
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import androidx.compose.foundation.LocalScrollbarStyle
@@ -158,19 +160,20 @@ import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material.icons.filled.Webhook
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.HorizontalDivider
-import com.fivesky.fbpublisher.ui.docking.CornerOwner
-import com.fivesky.fbpublisher.ui.docking.DockBarAction
-import com.fivesky.fbpublisher.ui.docking.DockTooltip
-import com.fivesky.fbpublisher.ui.docking.DockMenuItem
-import com.fivesky.fbpublisher.ui.docking.DockCornerOwnership
-import com.fivesky.fbpublisher.ui.docking.DockHost
-import com.fivesky.fbpublisher.ui.docking.DockPanelId
-import com.fivesky.fbpublisher.ui.docking.DockPanelSpec
-import com.fivesky.fbpublisher.ui.docking.DockSide
-import com.fivesky.fbpublisher.ui.docking.DockWorkspaceLayout
-import com.fivesky.fbpublisher.ui.docking.rememberDockHostState
-import com.fivesky.fbpublisher.ui.docking.resolveDock
-import com.fivesky.fbpublisher.ui.docking.show
+import com.fivesky.docking.CornerOwner
+import com.fivesky.docking.DockBarAction
+import com.fivesky.docking.DockTooltip
+import com.fivesky.docking.DockMenuItem
+import com.fivesky.docking.DockCornerOwnership
+import com.fivesky.docking.DockHost
+import com.fivesky.docking.DockPanelId
+import com.fivesky.docking.DockPanelSpec
+import com.fivesky.docking.DockSide
+import com.fivesky.docking.DockWorkspaceLayout
+import com.fivesky.docking.rememberDockHostState
+import com.fivesky.docking.DockStrings
+import com.fivesky.docking.FileDockLayoutStore
+import com.fivesky.docking.LocalDockStrings
 import com.fivesky.fbpublisher.guide.Guide
 import androidx.compose.material.icons.automirrored.filled.HelpOutline
 import androidx.compose.material.icons.filled.Publish
@@ -208,6 +211,9 @@ private enum class Block(override val value: String) : DockPanelId {
 }
 
 /** First-run layout: projects full-height on the left, build + Google Play in the center, settings + published builds + webhooks on the right, log + troubleshooting below. */
+/** Layout lives next to projects.json: ~/.firebase-publisher/dock-<hostId>.json. */
+private val dockStore = FileDockLayoutStore(Store.dir)
+
 private val defaultDockLayout = DockWorkspaceLayout(
     sizes = mapOf(DockSide.LEFT to .17f, DockSide.RIGHT to .24f, DockSide.BOTTOM to .32f),
     cornerOwnership = DockCornerOwnership(topLeft = CornerOwner.VERTICAL, bottomLeft = CornerOwner.VERTICAL),
@@ -230,10 +236,12 @@ fun App() = MaterialTheme(colorScheme = darkColorScheme()) {
     val logChannel = remember { Channel<Pair<ProjectRun, LogLine>>(Channel.UNLIMITED) }
     // Bumped to re-read the published builds: the Refresh button, or a finished upload.
     var releasesTick by remember { mutableStateOf(0) }
-    val dock = rememberDockHostState("main", defaultDockLayout)
+    val dock = rememberDockHostState("main", defaultDockLayout, dockStore)
     var guide by remember { mutableStateOf(Guide.FIREBASE) }
     var confirmProduction by remember { mutableStateOf(false) }
     var pendingDelete by remember { mutableStateOf<Project?>(null) }
+    var pendingUninstall by remember { mutableStateOf<Pair<String, CompletableDeferred<Boolean>>?>(null) }
+    var pendingDevice by remember { mutableStateOf<Pair<List<Runner.Device>, CompletableDeferred<Runner.Device?>>?>(null) }
 
     /** Add [line] to the selected project's log. */
     fun note(line: LogLine) { logChannel.trySend(runOf(selectedId) to line) }
@@ -319,6 +327,20 @@ fun App() = MaterialTheme(colorScheme = darkColorScheme()) {
         }
     }
 
+    // Asked by adb install on INSTALL_FAILED_UPDATE_INCOMPATIBLE; cancelling the run closes the dialog.
+    suspend fun confirmUninstall(pkg: String): Boolean {
+        val answer = CompletableDeferred<Boolean>()
+        pendingUninstall = pkg to answer
+        return try { answer.await() } finally { pendingUninstall = null }
+    }
+
+    // Asked at launch when several devices are connected; cancelling the run closes the dialog.
+    suspend fun chooseDevice(devices: List<Runner.Device>): Runner.Device? {
+        val answer = CompletableDeferred<Runner.Device?>()
+        pendingDevice = devices to answer
+        return try { answer.await() } finally { pendingDevice = null }
+    }
+
     fun publish(rollout: Boolean) = run(RunAction.PLAY) { p, onLine -> Runner.buildAndPublish(p, rollout, onLine = onLine) }
 
     // Analyze dropped folders and add project configs (Firebase App ID from google-services.json).
@@ -392,13 +414,12 @@ fun App() = MaterialTheme(colorScheme = darkColorScheme()) {
     val clipboard = LocalClipboardManager.current
     val onChange: (Project) -> Unit = { draft = it }
 
-    lateinit var blocks: List<DockPanelSpec>
     fun openGuide(g: Guide) {
         guide = g
-        dock.show(blocks.resolveDock(dock.layout), Block.GUIDES.value)
+        dock.show(Block.GUIDES)
     }
 
-    blocks = listOf(
+    val blocks = listOf(
         DockPanelSpec(
             Block.PROJECTS, str("block.projects"), DockSide.LEFT, Icons.Default.FolderOpen,
             toolbar = {
@@ -427,7 +448,7 @@ fun App() = MaterialTheme(colorScheme = darkColorScheme()) {
                             RunAction.BUILD -> run(it, Runner::build)
                             RunAction.DISTRIBUTE -> run(it, Runner::buildAndDistribute)
                             RunAction.DISTRIBUTE_EXISTING -> run(it, Runner::distributeExisting)
-                            else -> run(RunAction.LAUNCH, Runner::buildAndLaunch)
+                            else -> run(RunAction.LAUNCH) { p, onLine -> Runner.buildAndLaunch(p, onLine, ::chooseDevice, ::confirmUninstall) }
                         }
                     },
                 ) { shownRun.job?.cancel() }
@@ -488,7 +509,7 @@ fun App() = MaterialTheme(colorScheme = darkColorScheme()) {
         DockPanelSpec(
             Block.OUTPUT, str("block.output"), DockSide.BOTTOM, Icons.Default.Terminal,
             toolbar = {
-                DockBarAction(Icons.AutoMirrored.Filled.HelpOutline, str("block.troubleshooting")) { dock.show(blocks.resolveDock(dock.layout), Block.TROUBLESHOOTING.value) }
+                DockBarAction(Icons.AutoMirrored.Filled.HelpOutline, str("block.troubleshooting")) { dock.show(Block.TROUBLESHOOTING) }
                 DockBarAction(Icons.Default.ContentCopy, str("log.copy"), enabled = log.isNotEmpty()) {
                     clipboard.setText(AnnotatedString(log.joinToString("\n") { it.text }))
                 }
@@ -515,14 +536,16 @@ fun App() = MaterialTheme(colorScheme = darkColorScheme()) {
         ),
     ) {
         Box(Modifier.fillMaxSize()) {
-            DockHost(
-                hostId = "main",
-                panels = blocks,
-                modifier = Modifier.fillMaxSize(),
-                state = dock,
-            ) {
-                Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                    Text(str("block.empty"), color = MaterialTheme.colorScheme.onSurfaceVariant)
+            CompositionLocalProvider(LocalDockStrings provides if (stringsLocale.language == "uk") DockStrings.Ukrainian else DockStrings.English) {
+                DockHost(
+                    hostId = "main",
+                    panels = blocks,
+                    modifier = Modifier.fillMaxSize(),
+                    state = dock,
+                ) {
+                    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                        Text(str("block.empty"), color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
                 }
             }
 
@@ -551,6 +574,45 @@ fun App() = MaterialTheme(colorScheme = darkColorScheme()) {
     }
 
     if (confirmProduction) draft?.let { ProductionDialog(it, ::publish) { confirmProduction = false } }
+
+    pendingDevice?.let { (devices, answer) ->
+        AlertDialog(
+            onDismissRequest = { answer.complete(null) },
+            title = { Text(str("run.choose_device")) },
+            text = {
+                Column {
+                    devices.forEach { d ->
+                        TextButton(onClick = { answer.complete(d) }, modifier = Modifier.fillMaxWidth()) {
+                            Column(Modifier.fillMaxWidth()) {
+                                Text(d.name, style = MaterialTheme.typography.bodyLarge)
+                                Text(d.serial, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
+                        }
+                    }
+                }
+            },
+            confirmButton = {},
+            dismissButton = { OutlinedButton(onClick = { answer.complete(null) }) { Text(str("common.cancel")) } },
+        )
+    }
+
+    pendingUninstall?.let { (pkg, answer) ->
+        AlertDialog(
+            onDismissRequest = { answer.complete(false) },
+            title = { Text(str("run.incompatible_title")) },
+            text = { Text(str("run.incompatible_text", pkg)) },
+            confirmButton = {
+                Button(
+                    onClick = { answer.complete(true) },
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = MaterialTheme.colorScheme.error,
+                        contentColor = MaterialTheme.colorScheme.onError,
+                    ),
+                ) { Text(str("run.uninstall_install")) }
+            },
+            dismissButton = { OutlinedButton(onClick = { answer.complete(false) }) { Text(str("common.cancel")) } },
+        )
+    }
 
     pendingDelete?.let { p ->
         AlertDialog(

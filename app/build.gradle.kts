@@ -13,6 +13,7 @@ kotlin {
 
 dependencies {
     implementation(project(":core"))
+    implementation("com.fivesky.docking:docking:0.1.0") // ../compose-docking-system (includeBuild)
     implementation(compose.desktop.currentOs)
     implementation(compose.material3)
     implementation(compose.materialIconsExtended)

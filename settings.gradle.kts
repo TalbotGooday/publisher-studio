@@ -17,4 +17,6 @@ dependencyResolutionManagement {
 
 rootProject.name = "firebase-publisher"
 
+includeBuild("../compose-docking-system")
+
 include(":core", ":app", ":plugin")

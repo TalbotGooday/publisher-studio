@@ -5,6 +5,7 @@ import com.fivesky.fbpublisher.build.Groups
 import com.fivesky.fbpublisher.build.LogLine
 import com.fivesky.fbpublisher.build.Play
 import com.fivesky.fbpublisher.build.Runner
+import com.fivesky.fbpublisher.i18n.str
 import com.fivesky.fbpublisher.model.Project
 import com.fivesky.fbpublisher.model.Store
 import com.fivesky.fbpublisher.model.bundleTask
@@ -184,7 +185,7 @@ private fun cmdRun(args: List<String>, distribute: Boolean): Int {
 private fun cmdLaunch(args: List<String>): Int {
     val o = Opts(args)
     val name = o.positional.firstOrNull()
-        ?: return usageErr("fbpub launch <name> [--flavor F] [--type debug|release] [--no-build]")
+        ?: return usageErr("fbpub launch <name> [--flavor F] [--type debug|release] [--device SERIAL] [--no-build]")
     val type = o.flags["type"]?.lowercase()
     if (type != null && type !in setOf("debug", "release")) return usageErr("--type must be 'debug' or 'release'")
 
@@ -192,13 +193,36 @@ private fun cmdLaunch(args: List<String>): Int {
     println("Project: ${eff.name}")
     println("Task:    ${eff.gradleTask}")
     println()
+    // Only an interactive terminal can answer; scripts keep the plain failure.
+    val confirmUninstall: suspend (String) -> Boolean = { pkg ->
+        System.console() != null && run {
+            print("${str("run.incompatible_text", pkg)} [y/N] ")
+            readlnOrNull()?.trim()?.lowercase() in setOf("y", "yes", "т", "так")
+        }
+    }
+    // --device picks by serial up front, so a missing one fails before the build.
+    val wanted = o.flags["device"]
+    if (wanted != null && Runner.devices().none { it.serial == wanted }) {
+        printLine(LogLine.Failure(str("run.device_missing", wanted)))
+        return 1
+    }
+    val chooseDevice: suspend (List<Runner.Device>) -> Runner.Device? = { devices ->
+        if (wanted != null) devices.firstOrNull { it.serial == wanted }
+        else if (System.console() == null) null
+        else {
+            println(str("run.choose_device") + ":")
+            devices.forEachIndexed { i, d -> println("  ${i + 1}) ${d.name} (${d.serial})") }
+            print("> ")
+            readlnOrNull()?.trim()?.toIntOrNull()?.let { devices.getOrNull(it - 1) }
+        }
+    }
     val ok = runBlocking {
         if ("no-build" in o.bools) {
             val apk = Runner.findApk(eff, 0)
             if (apk == null) { printLine(LogLine.Failure("No existing APK found under build/outputs")); false }
-            else { printLine(LogLine.Info("Using APK: ${apk.path}")); Runner.installAndLaunch(eff, apk, ::printLine) }
+            else { printLine(LogLine.Info("Using APK: ${apk.path}")); Runner.installAndLaunch(eff, apk, ::printLine, chooseDevice, confirmUninstall) }
         } else {
-            Runner.buildAndLaunch(eff, ::printLine)
+            Runner.buildAndLaunch(eff, ::printLine, chooseDevice, confirmUninstall)
         }
     }
     return if (ok) 0 else 1
@@ -305,6 +329,7 @@ private fun usage() {
           --groups <a,b>      tester groups override        (distribute)
           --notes <text>      release notes override        (distribute)
           --no-build          use the last built APK without rebuilding (distribute, launch)
+          --device <serial>   device/emulator from `adb devices` to install on (launch)
 
         Options (play/tracks; one-off, defaults come from the project):
           --flavor <name>     product flavor  → task bundle<Flavor>Release

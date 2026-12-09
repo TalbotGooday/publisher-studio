@@ -32,7 +32,7 @@ import com.fivesky.fbpublisher.guide.Guide
 import com.fivesky.fbpublisher.model.Project
 import com.fivesky.fbpublisher.model.bundleTask
 import com.fivesky.fbpublisher.model.playPackageName
-import com.fivesky.fbpublisher.ui.docking.DockBarAction
+import com.fivesky.docking.DockBarAction
 import kotlinx.coroutines.launch
 
 /** Google Play publishing. Until a key is chosen it shows the setup guide instead of the form. */

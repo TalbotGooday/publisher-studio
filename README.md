@@ -93,6 +93,8 @@
 - `--app <package>` разово вибирає Firebase-додаток (applicationId), має пріоритет над App ID flavor'а.
 - `--type debug|release` (типово — з таска проєкту). `--no-build` бере останній зібраний APK без
   ребілда (для `distribute` і `launch`).
+- `--device <serial>` (для `launch`) — на який пристрій із `adb devices` ставити. Без нього при
+  кількох пристроях `launch` питає в терміналі, а без терміналу (скрипт) — завершується помилкою.
 - `launch` (аліас `run`) = `Build & Launch` з GUI: потребує `adb`/`aapt` і девайса в `adb devices`.
 - `play` бере ключ, package і трек із проєкту; `--key`, `--package`, `--track` змінюють їх разово. `--draft`
   створює чернетку, а для production справжній реліз робить лише `--rollout`. Налаштування доступу:
