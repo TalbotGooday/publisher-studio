@@ -37,6 +37,20 @@ class VariantsTest {
     }
 
     @Test
+    fun flavorApplicationIdPicksFirebaseAppAndPlayPackage() {
+        val q = Project(
+            gradleTask = "assembleFreeRelease", firebaseAppId = "x-id",
+            firebaseApps = mapOf("com.x" to "x-id", "com.x.paid" to "paid-id"),
+            flavorPackages = mapOf("free" to "com.x", "paid" to "com.x.paid"),
+        )
+        assertEquals("com.x", q.playPackageName)
+        val paid = q.withVariant(flavor = "paid")
+        assertEquals("paid-id", paid.firebaseAppId)
+        assertEquals("com.x.paid", paid.playPackageName)
+        assertEquals("com.manual", paid.copy(playPackage = "com.manual").playPackageName)
+    }
+
+    @Test
     fun flavorPullsItsAppIdAndGroups() {
         val paid = p.withVariant(flavor = "paid")
         assertEquals("paid-id", paid.firebaseAppId)

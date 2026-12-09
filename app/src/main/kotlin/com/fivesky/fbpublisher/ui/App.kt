@@ -76,6 +76,7 @@ import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import com.fivesky.fbpublisher.model.currentBuildType
 import com.fivesky.fbpublisher.model.currentFlavor
+import com.fivesky.fbpublisher.model.playKeysBesides
 import com.fivesky.fbpublisher.model.withVariant
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Build
@@ -448,7 +449,7 @@ fun App() = MaterialTheme(colorScheme = darkColorScheme()) {
                 DockBarAction(Icons.Default.Save, str("project.save"), enabled = draft != null && !running) { saveDraft() }
             },
         ) {
-            withDraft { d -> PlayBlock(d, running, onChange) }
+            withDraft { d -> PlayBlock(d, running, projects.playKeysBesides(d), onChange) }
         },
         // Slides out at full height; can be docked from its menu.
         DockPanelSpec(Block.GUIDES, str("block.guides"), DockSide.RIGHT, Icons.AutoMirrored.Filled.HelpOutline, sheet = true) {

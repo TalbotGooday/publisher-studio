@@ -17,7 +17,7 @@ val Project.currentApp: String
 /**
  * Apply flavor/type/app/groups/notes overrides, rebuilding the assemble task accordingly.
  * A null override keeps whatever the stored task already encodes. Picking a flavor also
- * pulls in that flavor's Firebase App ID and (when unset) its tester groups. [app] is a package
+ * pulls in that flavor's Firebase App ID (or the app matching its applicationId) and (when unset) its tester groups. [app] is a package
  * name from [Project.firebaseApps] (or a raw App ID) and wins over the flavor's App ID.
  */
 fun Project.withVariant(
@@ -32,7 +32,7 @@ fun Project.withVariant(
 
     var r = copy(gradleTask = "assemble${fl.replaceFirstChar { it.uppercase() }}$ty")
     if (flavor != null && fl.isNotBlank()) {
-        flavorAppIds[fl]?.let { r = r.copy(firebaseAppId = it) }
+        (flavorAppIds[fl] ?: flavorPackages[fl]?.let(firebaseApps::get))?.let { r = r.copy(firebaseAppId = it) }
         flavorGroups[fl]?.let { g -> if (r.firebaseGroups.isBlank()) r = r.copy(firebaseGroups = g) }
     }
     if (app != null) r = r.copy(firebaseAppId = firebaseApps[app] ?: app)
@@ -43,7 +43,7 @@ fun Project.withVariant(
 
 /** applicationId the Google Play upload targets. */
 val Project.playPackageName: String
-    get() = playPackage.trim().ifBlank { currentApp }
+    get() = playPackage.trim().ifBlank { flavorPackages[currentFlavor] ?: currentApp }
 
 private val BUNDLE_TASK = Regex("""(?<![A-Za-z])(?:assemble|bundle)(\w*?)(Release|Debug)\b""")
 
@@ -56,3 +56,8 @@ val Project.bundleTask: String?
 
 /** Production reaches every user, so a rollout there needs an explicit go-ahead. Covers `wear:production` etc. */
 fun isProductionTrack(track: String): Boolean = track.trim().substringAfterLast(':') == "production"
+
+/** Service account keys already set up in other projects: key path → names of the projects using it. */
+fun List<Project>.playKeysBesides(project: Project): Map<String, List<String>> =
+    filter { it.id != project.id && it.playKeyPath.isNotBlank() && it.playKeyPath != project.playKeyPath }
+        .groupBy({ it.playKeyPath }, { it.name })

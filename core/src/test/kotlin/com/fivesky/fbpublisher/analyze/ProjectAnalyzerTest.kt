@@ -32,4 +32,30 @@ class ProjectAnalyzerTest {
         assertEquals(4, fresh.flavors.size)
         root.deleteRecursively()
     }
+
+    @Test
+    fun readsFlavorApplicationIds() {
+        val root = Files.createTempDirectory("fbpub").toFile()
+        val app = root.resolve("app/src/free").apply { mkdirs() }.parentFile.parentFile
+        app.resolve("src/free/google-services.json").writeText(
+            """{"client":[{"client_info":{"mobilesdk_app_id":"1:1:android:a","android_client_info":{"package_name":"com.x"}}}]}"""
+        )
+        app.resolve("build.gradle.kts").writeText(
+            """
+            android {
+                namespace = "com.ns"
+                defaultConfig { applicationId = "com.x" }
+                productFlavors {
+                    create("free") { dimension = "tier" }
+                    create("paid") { applicationIdSuffix = ".paid" }
+                    create("other") { applicationId = "com.other"; firebaseAppDistribution { appId = "1:2:android:b" } }
+                }
+            }
+            """.trimIndent()
+        )
+        val p = ProjectAnalyzer.analyze(root).projects.single()
+        assertEquals(mapOf("free" to "com.x", "paid" to "com.x.paid", "other" to "com.other"), p.flavorPackages)
+        assertEquals(mapOf("other" to "1:2:android:b"), p.flavorAppIds)
+        root.deleteRecursively()
+    }
 }

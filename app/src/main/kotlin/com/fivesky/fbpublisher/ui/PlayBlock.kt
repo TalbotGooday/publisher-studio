@@ -5,6 +5,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -30,7 +31,6 @@ import com.fivesky.fbpublisher.build.Play
 import com.fivesky.fbpublisher.guide.Guide
 import com.fivesky.fbpublisher.model.Project
 import com.fivesky.fbpublisher.model.bundleTask
-import com.fivesky.fbpublisher.model.currentApp
 import com.fivesky.fbpublisher.model.playPackageName
 import com.fivesky.fbpublisher.ui.docking.DockBarAction
 import kotlinx.coroutines.launch
@@ -40,6 +40,7 @@ import kotlinx.coroutines.launch
 internal fun PlayBlock(
     project: Project,
     running: Boolean,
+    otherKeys: Map<String, List<String>>,
     onChange: (Project) -> Unit,
 ) = Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()), Arrangement.spacedBy(10.dp)) {
     Field(
@@ -51,6 +52,13 @@ internal fun PlayBlock(
             }
         },
     ) { onChange(project.copy(playKeyPath = it)) }
+    if (otherKeys.isNotEmpty()) {
+        DropdownField(str("play.key_reuse"), str("play.key_reuse_hint"), !running, Modifier.fillMaxWidth()) { dismiss ->
+            otherKeys.forEach { (path, names) ->
+                MenuItem("${names.joinToString()} — ${path.substringAfterLast('/')}") { onChange(project.copy(playKeyPath = path)); dismiss() }
+            }
+        }
+    }
 
     if (project.playKeyPath.isBlank()) {
         HorizontalDivider()
@@ -64,7 +72,7 @@ internal fun PlayBlock(
     var status by remember(project.id, project.playKeyPath, project.playPackageName, appLanguage) { mutableStateOf("") }
     var checking by remember(project.id, project.playKeyPath, project.playPackageName, appLanguage) { mutableStateOf(false) }
 
-    Field(str("play.package"), project.playPackage, enabled = !running, mono = true, placeholder = project.currentApp.ifBlank { "com.example.app" }) {
+    Field(str("play.package"), project.playPackage, enabled = !running, mono = true, placeholder = project.copy(playPackage = "").playPackageName.ifBlank { "com.example.app" }) {
         onChange(project.copy(playPackage = it))
     }
     Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.Bottom) {

@@ -33,11 +33,13 @@ data class Project(
     val flavorAppIds: Map<String, String> = emptyMap(),
     /** Per-flavor tester groups, from each flavor's `firebaseAppDistribution { groups = … }`. */
     val flavorGroups: Map<String, String> = emptyMap(),
+    /** Per-flavor applicationId from build.gradle (defaultConfig/flavor applicationId + applicationIdSuffix). */
+    val flavorPackages: Map<String, String> = emptyMap(),
     /** Webhooks fired by the Runner pipeline; stored per user, like everything in this file. */
     val hooks: List<Hook> = emptyList(),
     /** Path to the Google Play service account's JSON key. Only the path is stored, never the key itself. */
     val playKeyPath: String = "",
-    /** applicationId in Google Play; blank = the selected Firebase app's package (see [playPackageName]). */
+    /** applicationId in Google Play; blank = the flavor's applicationId, else the selected Firebase app's (see [playPackageName]). */
     val playPackage: String = "",
     val playTrack: String = "internal",
     /** Leave the release as a draft in Play Console instead of rolling it out. */

@@ -6,6 +6,7 @@ import com.fivesky.fbpublisher.build.Runner
 import com.fivesky.fbpublisher.guide.Guide
 import com.fivesky.fbpublisher.model.bundleTask
 import com.fivesky.fbpublisher.model.isProductionTrack
+import com.fivesky.fbpublisher.model.playKeysBesides
 import com.fivesky.fbpublisher.model.playPackageName
 import com.intellij.openapi.application.ApplicationManager
 import com.intellij.openapi.fileChooser.FileChooser
@@ -13,7 +14,10 @@ import com.intellij.openapi.fileChooser.FileChooserDescriptorFactory
 import com.intellij.openapi.ui.ComboBox
 import com.intellij.openapi.ui.Messages
 import com.intellij.openapi.ui.TextFieldWithBrowseButton
+import com.intellij.openapi.ui.popup.JBPopupFactory
 import com.intellij.ui.IdeBorderFactory
+import com.intellij.ui.SimpleListCellRenderer
+import com.intellij.ui.components.ActionLink
 import com.intellij.ui.components.JBCheckBox
 import com.intellij.ui.components.JBLabel
 import com.intellij.ui.components.JBScrollPane
@@ -27,6 +31,7 @@ import java.awt.event.FocusAdapter
 import java.awt.event.FocusEvent
 import java.awt.event.HierarchyEvent
 import javax.swing.DefaultComboBoxModel
+import javax.swing.JComponent
 import javax.swing.JPanel
 import com.fivesky.fbpublisher.model.Project as FbProject
 import com.intellij.openapi.project.Project as IdeProject
@@ -38,6 +43,7 @@ class PlayPanel(private val ide: IdeProject, private val service: FbpubService) 
         (textField as? JBTextField)?.emptyText?.text = str("ide.play.key_hint")
         addActionListener { chooseKey() }
     }
+    private val reuse = ActionLink(str("ide.play.key_reuse")) { chooseOtherKey(it.source as JComponent) }
     private val pkg = JBTextField()
     private val track = ComboBox<String>()
     private val notes = JBTextArea(4, 0).apply { lineWrap = true; wrapStyleWord = true }
@@ -54,6 +60,7 @@ class PlayPanel(private val ide: IdeProject, private val service: FbpubService) 
     private val form = panel {
         row(str("ide.play.project")) { cell(target) }
         row(str("ide.play.key")) { cell(key).align(AlignX.FILL) }
+        row("") { cell(reuse) }
         row(str("ide.play.package")) { cell(pkg).align(AlignX.FILL) }
         row(str("ide.play.track")) {
             cell(track)
@@ -104,6 +111,7 @@ class PlayPanel(private val ide: IdeProject, private val service: FbpubService) 
         target.text = p?.let { "${it.name} · ${it.bundleTask ?: it.gradleTask}" } ?: str("ide.no_selection")
         pkg.emptyText.text = p?.copy(playPackage = "")?.playPackageName.orEmpty().ifBlank { "com.example.app" }
         guide.isVisible = key.text.isBlank()
+        reuse.isVisible = shown?.let { service.projects().playKeysBesides(fields(it)).isNotEmpty() } == true
         component.revalidate()
     }
 
@@ -127,6 +135,17 @@ class PlayPanel(private val ide: IdeProject, private val service: FbpubService) 
         if (edited == before) return
         service.edit(before.id, ::fields)
         shown = edited
+    }
+
+    /** Reuse a key another project already has: one service account usually publishes them all. */
+    private fun chooseOtherKey(anchor: JComponent) {
+        val p = shown ?: return
+        val keys = service.projects().playKeysBesides(fields(p))
+        JBPopupFactory.getInstance().createPopupChooserBuilder(keys.keys.toList())
+            .setTitle(str("ide.play.key_reuse_title"))
+            .setRenderer(SimpleListCellRenderer.create("") { "${keys[it].orEmpty().joinToString()} — ${it.substringAfterLast('/')}" })
+            .setItemChosenCallback { key.text = it; save(); showTarget() }
+            .createPopup().showUnderneathOf(anchor)
     }
 
     private fun chooseKey() {

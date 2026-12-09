@@ -53,13 +53,14 @@ object ProjectAnalyzer {
             flavors = flavors.map { it.name },
             flavorAppIds = flavors.mapNotNull { f -> f.appId?.let { f.name to it } }.toMap(),
             flavorGroups = flavors.mapNotNull { f -> f.groups?.let { f.name to it } }.toMap(),
+            flavorPackages = flavors.mapNotNull { f -> f.packageName?.let { f.name to it } }.toMap(),
         )
         messages += "  " + str("analyze.detected", clients.size, clients.joinToString { it.packageName ?: it.appId })
         return Result(listOf(project), messages)
     }
 
     /** One product flavor plus any per-flavor Firebase App Distribution config. */
-    data class FlavorInfo(val name: String, val appId: String?, val groups: String?) {
+    data class FlavorInfo(val name: String, val appId: String?, val groups: String?, val packageName: String? = null) {
         override fun toString() = name
     }
 
@@ -76,6 +77,7 @@ object ProjectAnalyzer {
             flavors = fl.map { it.name },
             flavorAppIds = fl.mapNotNull { f -> f.appId?.let { f.name to it } }.toMap(),
             flavorGroups = fl.mapNotNull { f -> f.groups?.let { f.name to it } }.toMap(),
+            flavorPackages = fl.mapNotNull { f -> f.packageName?.let { f.name to it } }.toMap(),
             firebaseApps = apps,
             firebaseAppId = p.firebaseAppId.takeIf { it.isNotBlank() && (apps.isEmpty() || it in apps.values) }
                 ?: apps.values.firstOrNull().orEmpty(),
@@ -89,9 +91,15 @@ object ProjectAnalyzer {
         return detectFlavors(File(projectRoot, "app").takeIf { it.isDirectory } ?: projectRoot)
     }
 
-    /** Union of flavors across every module holding a google-services.json (e.g. us/app + eu/app). */
+    /**
+     * Union of flavors across every module holding a google-services.json (e.g. us/app + eu/app).
+     * A per-flavor file (app/src/free/google-services.json) counts for the module above it.
+     */
     private fun flavorsOf(gsFiles: List<File>): List<FlavorInfo> =
-        gsFiles.flatMap { detectFlavors(it.parentFile) }.distinctBy { it.name }
+        gsFiles.mapNotNull { moduleOf(it.parentFile) }.distinct().flatMap(::detectFlavors).distinctBy { it.name }
+
+    private fun moduleOf(dir: File?): File? = generateSequence(dir) { it.parentFile }.take(4)
+        .firstOrNull { d -> listOf("build.gradle.kts", "build.gradle").any { File(d, it).isFile } }
 
     /** Parse `android { productFlavors { ... } }` from the module's build.gradle[.kts]. */
     private fun detectFlavors(moduleDir: File): List<FlavorInfo> {
@@ -100,14 +108,23 @@ object ProjectAnalyzer {
             .firstOrNull { it.isFile } ?: return emptyList()
         val text = stripComments(gradleFile.readText())
         val block = extractBlock(text, "productFlavors") ?: return emptyList()
+        // applicationId falls back to namespace when defaultConfig doesn't set one.
+        val baseId = extractBlock(text, "defaultConfig")?.let { stringProp(it, "applicationId") } ?: stringProp(text, "namespace")
 
         return parseFlavorBlocks(block).map { (name, body) ->
             val fb = extractBlock(body, "firebaseAppDistribution")
-            val appId = fb?.let { Regex("""appId\s*=?\s*["']([^"']+)["']""").find(it)?.groupValues?.get(1) }
-            val groups = fb?.let { Regex("""groups\s*=?\s*["']([^"']+)["']""").find(it)?.groupValues?.get(1) }
-            FlavorInfo(name, appId, groups)
+            val appId = fb?.let { stringProp(it, "appId") }
+            val groups = fb?.let { stringProp(it, "groups") }
+            val own = fb?.let { body.replace(it, "") } ?: body
+            // ponytail: one flavor dimension only; combined flavors (freeProd) stack suffixes we don't parse
+            val pkg = (stringProp(own, "applicationId") ?: baseId)?.let { it + stringProp(own, "applicationIdSuffix").orEmpty() }
+            FlavorInfo(name, appId, groups, pkg)
         }
     }
+
+    /** `name = "value"` / `name "value"` / `name.set("value")`, first match. */
+    private fun stringProp(text: String, name: String): String? =
+        Regex("""\b$name\b(?:\.set\()?\s*=?\s*\(?\s*["']([^"'$]+)["']""").find(text)?.groupValues?.get(1)
 
     private val creators = setOf("create", "register", "maybeCreate", "getByName")
     private val nonFlavorIdents = creators + setOf("all", "configureEach")
