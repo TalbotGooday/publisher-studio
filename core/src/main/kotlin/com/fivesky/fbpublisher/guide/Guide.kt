@@ -14,7 +14,8 @@ enum class Guide(private val text: () -> String, private val file: String) {
     SIGNING({ str("guide.signing") }, "signing.md"),
     GOOGLE_PLAY({ str("guide.google_play") }, "google-play.md"),
     WEBHOOKS({ str("guide.webhooks") }, "webhooks.md"),
-    TROUBLESHOOTING({ str("guide.troubleshooting") }, "troubleshooting.md");
+    TROUBLESHOOTING({ str("guide.troubleshooting") }, "troubleshooting.md"),
+    LOGCAT({ str("guide.logcat") }, "logcat.md");
 
     val title: String get() = text()
 

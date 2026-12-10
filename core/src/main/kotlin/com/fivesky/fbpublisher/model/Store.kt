@@ -7,7 +7,13 @@ import java.io.File
 
 /** Settings shared by the desktop app and the IDE plugin; [language] "" follows the system. */
 @Serializable
-data class AppSettings(val language: String = "")
+data class AppSettings(
+    val language: String = "",
+    /** Logcat columns the user switched off (names of the app's LogcatColumn). */
+    val logcatHidden: Set<String> = emptySet(),
+    /** Logcat filters used lately, newest first. */
+    val logcatFilters: List<String> = emptyList(),
+)
 
 /** Persists projects.json and settings.json under ~/.firebase-publisher. */
 object Store {

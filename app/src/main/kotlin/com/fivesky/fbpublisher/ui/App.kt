@@ -90,6 +90,8 @@ import androidx.compose.material.icons.filled.CloudUpload
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.Pause
+import androidx.compose.material.icons.filled.Adb
 import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Settings
@@ -208,7 +210,7 @@ private class ProjectRun {
 /** Dockable blocks of the main window; [value] is the persisted id — don't rename. */
 private enum class Block(override val value: String) : DockPanelId {
     PROJECTS("projects"), SETTINGS("settings"), BUILD("build"), RELEASES("releases"), WEBHOOKS("webhooks"), OUTPUT("output"),
-    PLAY("play"), GUIDES("guides"), TROUBLESHOOTING("troubleshooting"), APP_SETTINGS("app-settings"),
+    PLAY("play"), GUIDES("guides"), TROUBLESHOOTING("troubleshooting"), APP_SETTINGS("app-settings"), LOGCAT("logcat"),
 }
 
 /** First-run layout: projects full-height on the left, build + Google Play in the center, settings + published builds + webhooks on the right, log + troubleshooting below. */
@@ -238,6 +240,11 @@ fun App() = MaterialTheme(colorScheme = darkColorScheme()) {
     // Bumped to re-read the published builds: the Refresh button, or a finished upload.
     var releasesTick by remember { mutableStateOf(0) }
     val dock = rememberDockHostState("main", defaultDockLayout, dockStore)
+    val logcat = remember { LogcatState(scope) }
+    // Logcat follows the selected project's app: the flavor's applicationId, else the Firebase app's.
+    LaunchedEffect(selectedId) {
+        projects.firstOrNull { it.id == selectedId }?.let { p -> logcat.pkg = p.flavorPackages[p.currentFlavor] ?: p.currentApp }
+    }
     var guide by remember { mutableStateOf(Guide.FIREBASE) }
     var confirmProduction by remember { mutableStateOf(false) }
     var pendingDelete by remember { mutableStateOf<Project?>(null) }
@@ -517,6 +524,20 @@ fun App() = MaterialTheme(colorScheme = darkColorScheme()) {
                 TextAction(str("common.clear"), Icons.Default.Delete, enabled = log.isNotEmpty()) { log.clear() }
             },
         ) { key(shownRun) { LogPane(log, Modifier.fillMaxSize()) } },
+        DockPanelSpec(
+            Block.LOGCAT, "Logcat", DockSide.BOTTOM, Icons.Default.Adb,
+            toolbar = {
+                DockBarAction(Icons.AutoMirrored.Filled.HelpOutline, str("guide.open_logcat")) { openGuide(Guide.LOGCAT) }
+                LogcatColumnsAction(logcat)
+                DockBarAction(if (logcat.paused) Icons.Default.PlayArrow else Icons.Default.Pause,
+                    if (logcat.paused) str("logcat.resume") else str("logcat.pause")) { logcat.togglePause() }
+                DockBarAction(Icons.Default.Refresh, str("logcat.restart"), enabled = logcat.device != null) { logcat.ensure(force = true) }
+                DockBarAction(Icons.Default.ContentCopy, str("log.copy"), enabled = logcat.shown.isNotEmpty()) {
+                    clipboard.setText(AnnotatedString(logcat.text()))
+                }
+                TextAction(str("common.clear"), Icons.Default.Delete, enabled = logcat.shown.isNotEmpty()) { logcat.clear() }
+            },
+        ) { LogcatBlock(logcat) },
         // Next to the log: that's where a failure shows up.
         DockPanelSpec(Block.TROUBLESHOOTING, str("block.troubleshooting"), DockSide.BOTTOM, Icons.Default.Healing, weight = .7f) {
             withDraft { d ->
@@ -1176,7 +1197,19 @@ private fun HooksEditor(project: Project, enabled: Boolean, onChange: (Project) 
 }
 
 @Composable
-private fun LogPane(log: List<LogLine>, modifier: Modifier = Modifier) {
+private fun LogPane(log: List<LogLine>, modifier: Modifier = Modifier) = TailList(log.size, modifier) { i ->
+    val line = log[i]
+    Text(
+        text = line.text,
+        color = colorFor(line),
+        fontFamily = FontFamily.Monospace,
+        fontSize = 12.sp,
+    )
+}
+
+/** Dark selectable list of [count] rows that follows the tail until the user scrolls up. */
+@Composable
+internal fun TailList(count: Int, modifier: Modifier = Modifier, row: @Composable (Int) -> Unit) {
     val listState = rememberLazyListState()
     val scope = rememberCoroutineScope()
     // Follow the tail until the user scrolls up; reaching the end (or clearing) resumes it. Judged by
@@ -1191,8 +1224,8 @@ private fun LogPane(log: List<LogLine>, modifier: Modifier = Modifier) {
                 last = index to offset
             }
     }
-    LaunchedEffect(log.size) {
-        if (follow && log.isNotEmpty()) listState.scrollToItem(log.lastIndex)
+    LaunchedEffect(count) {
+        if (follow && count > 0) listState.scrollToItem(count - 1)
     }
     Surface(
         modifier = modifier,
@@ -1206,14 +1239,7 @@ private fun LogPane(log: List<LogLine>, modifier: Modifier = Modifier) {
                     modifier = Modifier.fillMaxSize(),
                     contentPadding = PaddingValues(start = 10.dp, top = 10.dp, end = 22.dp, bottom = 10.dp),
                 ) {
-                    items(log) { line ->
-                        Text(
-                            text = line.text,
-                            color = colorFor(line),
-                            fontFamily = FontFamily.Monospace,
-                            fontSize = 12.sp,
-                        )
-                    }
+                    items(count) { row(it) }
                 }
             }
             VerticalScrollbar(
@@ -1227,7 +1253,7 @@ private fun LogPane(log: List<LogLine>, modifier: Modifier = Modifier) {
                 ),
             )
             if (!follow) FilledTonalIconButton(
-                onClick = { follow = true; scope.launch { if (log.isNotEmpty()) listState.scrollToItem(log.lastIndex) } },
+                onClick = { follow = true; scope.launch { if (count > 0) listState.scrollToItem(count - 1) } },
                 modifier = Modifier.align(Alignment.BottomEnd).padding(end = 22.dp, bottom = 10.dp).size(32.dp),
             ) { Icon(Icons.Default.ArrowDownward, contentDescription = str("log.scroll_end"), Modifier.size(18.dp)) }
         }

@@ -46,6 +46,8 @@
   Нова мова: `core/src/main/resources/i18n/strings_<мова>.properties`, інструкції в `resources/guides/<мова>/` і код
   мови в `LANGUAGES` (`i18n/Strings.kt`); повноту перекладу перевіряють тести.
 - Живий лог виконання з підсвіткою.
+- **Logcat** — живий `adb logcat` вибраного застосунку: стежить за pid між перезапусками, фільтри в синтаксисі Android Studio
+  з regex, історія фільтрів, вибір пакета зі списку запущених, налаштовувані колонки. Довідка: `core/src/main/resources/guides/uk/logcat.md`.
 - Індикатор наявності/версії `firebase` CLI.
 
 ## Вимоги
