@@ -105,8 +105,9 @@ object Runner {
         workingDir: File,
         onLine: (LogLine) -> Unit,
         prependPath: String? = null,
+        shown: List<String> = command,
     ): Int = coroutineScope {
-        onLine(LogLine.Cmd("\$ ${command.joinToString(" ")}"))
+        onLine(LogLine.Cmd("\$ ${shown.joinToString(" ")}"))
         val pb = ProcessBuilder(command)
             .directory(workingDir)
             .redirectErrorStream(true)
@@ -286,9 +287,10 @@ object Runner {
         val dir = File(project.path)
         val gradlew = gradlew(project)
             ?: return@withContext report(project, HookEvent.BUILD_FAILED, LogLine.Failure(str("run.no_gradlew", dir.path)), onLine)
-        val cmd = listOf(gradlew.absolutePath) + project.gradleTask.trim().split(Regex("\\s+"))
+        val cmd = listOf(gradlew.absolutePath) + project.gradleTask.trim().split(Regex("\\s+")) + project.signing.gradleArgs()
         report(project, HookEvent.BUILD_STARTED, LogLine.Info(str("run.building", project.name)), onLine)
-        val code = exec(cmd, dir, onLine)
+        if (project.signing.enabled) onLine(LogLine.Info(str("run.signing", File(project.signing.storeFile).name, project.signing.keyAlias)))
+        val code = exec(cmd, dir, onLine, shown = cmd.map(project.signing::mask))
         currentCoroutineContext().ensureActive() // a cancelled build reports as cancelled, not failed
         if (code == 0) report(project, HookEvent.BUILD_SUCCEEDED, LogLine.Success(str("run.build_ok")), onLine)
         else report(project, HookEvent.BUILD_FAILED, LogLine.Failure(str("run.build_failed", code)), onLine)

@@ -148,6 +148,7 @@ import com.fivesky.fbpublisher.build.Runner
 import com.fivesky.fbpublisher.model.Hook
 import com.fivesky.fbpublisher.model.HookEvent
 import com.fivesky.fbpublisher.model.Project
+import com.fivesky.fbpublisher.model.Signing
 import com.fivesky.fbpublisher.model.bundleTask
 import com.fivesky.fbpublisher.model.currentApp
 import com.fivesky.fbpublisher.model.isProductionTrack
@@ -824,7 +825,7 @@ private fun BuildBlock(draft: Project, enabled: Boolean, onChange: (Project) -> 
 /** Rarely touched build settings, folded away unless one of them is set. */
 @Composable
 private fun AdvancedBuildOptions(project: Project, onChange: (Project) -> Unit) {
-    var expanded by remember(project.id) { mutableStateOf(project.apkFilter.isNotBlank()) }
+    var expanded by remember(project.id) { mutableStateOf(project.apkFilter.isNotBlank() || project.signing.enabled) }
     Row(
         Modifier.fillMaxWidth().clickable { expanded = !expanded }.padding(vertical = 2.dp),
         Arrangement.spacedBy(6.dp),
@@ -836,7 +837,28 @@ private fun AdvancedBuildOptions(project: Project, onChange: (Project) -> Unit) 
         )
         Text(str("build.advanced"), style = MaterialTheme.typography.titleSmall)
     }
-    if (expanded) Field(str("build.apk_filter"), project.apkFilter) { onChange(project.copy(apkFilter = it)) }
+    if (!expanded) return
+    Field(str("build.apk_filter"), project.apkFilter) { onChange(project.copy(apkFilter = it)) }
+
+    val s = project.signing
+    fun set(new: Signing) = onChange(project.copy(signing = new))
+    HorizontalDivider()
+    Text(str("build.signing"), style = MaterialTheme.typography.titleSmall)
+    Text(str("build.signing_hint"), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    Field(
+        str("build.signing_store"), s.storeFile, mono = true, placeholder = str("build.signing_store_hint"),
+        trailing = {
+            DockBarAction(Icons.Default.FolderOpen, str("build.signing_store_button")) {
+                chooseFile(str("build.signing_store_dialog"), s.storeFile.substringBeforeLast('/', project.path), setOf("jks", "keystore", "ks", "p12"))
+                    ?.let { set(s.copy(storeFile = it.path)) }
+            }
+        },
+    ) { set(s.copy(storeFile = it)) }
+    if (s.enabled) {
+        Field(str("build.signing_store_password"), s.storePassword, secret = true) { set(s.copy(storePassword = it)) }
+        Field(str("build.signing_alias"), s.keyAlias, mono = true) { set(s.copy(keyAlias = it)) }
+        Field(str("build.signing_key_password"), s.keyPassword, secret = true) { set(s.copy(keyPassword = it)) }
+    }
 }
 
 /** Releases already in App Distribution for [appId], newest first; a click opens one in the console. */

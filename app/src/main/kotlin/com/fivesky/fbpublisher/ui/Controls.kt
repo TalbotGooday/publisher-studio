@@ -48,6 +48,8 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 
@@ -75,6 +77,7 @@ internal fun Field(
     enabled: Boolean = true,
     mono: Boolean = false,
     inline: Boolean = false,
+    secret: Boolean = false,
     description: String = label,
     placeholder: String = "",
     leading: (@Composable () -> Unit)? = null,
@@ -96,6 +99,7 @@ internal fun Field(
             fontFamily = if (mono) FontFamily.Monospace else null,
         ),
         cursorBrush = SolidColor(colors.primary),
+        visualTransformation = if (secret) PasswordVisualTransformation() else VisualTransformation.None,
         interactionSource = interaction,
     ) { input ->
         Row(
