@@ -46,7 +46,35 @@ data class Project(
     val playDraft: Boolean = false,
     /** "What's new" in the store. Separate from [releaseNotes]: those are for testers, these can go public. */
     val playNotes: String = "",
+    /** Keystore that replaces the Gradle signing config of whatever variant is built (e.g. a debug build signed with the release key). */
+    val signing: Signing = Signing(),
 )
+
+/**
+ * Signing override, passed to Gradle as `-Pandroid.injected.signing.*`, as Android Studio's
+ * "Generate Signed APK" does. Blank [storeFile] = off. Stored in plain text, like the project's own build.gradle.
+ */
+@Serializable
+data class Signing(
+    val storeFile: String = "",
+    val storePassword: String = "",
+    val keyAlias: String = "",
+    val keyPassword: String = "",
+) {
+    val enabled: Boolean get() = storeFile.isNotBlank()
+
+    /** Gradle arguments for the override; empty when it's off. */
+    fun gradleArgs(): List<String> = if (!enabled) emptyList() else listOf(
+        "-Pandroid.injected.signing.store.file=${storeFile.trim()}",
+        "-Pandroid.injected.signing.store.password=$storePassword",
+        "-Pandroid.injected.signing.key.alias=${keyAlias.trim()}",
+        "-Pandroid.injected.signing.key.password=$keyPassword",
+    )
+
+    /** [arg] as the log shows it: password values hidden. */
+    fun mask(arg: String): String =
+        if (arg.startsWith("-Pandroid.injected.signing.") && arg.substringBefore('=').endsWith(".password")) arg.substringBefore('=') + "=***" else arg
+}
 
 /** Pipeline moments a [Hook] can subscribe to. Sent lowercased as the payload's `event`. */
 enum class HookEvent { BUILD_STARTED, BUILD_SUCCEEDED, BUILD_FAILED, UPLOAD_SUCCEEDED, UPLOAD_FAILED, LAUNCHED, LAUNCH_FAILED }
