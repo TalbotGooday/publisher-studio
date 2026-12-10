@@ -151,6 +151,7 @@ import com.fivesky.fbpublisher.model.Hook
 import com.fivesky.fbpublisher.model.HookEvent
 import com.fivesky.fbpublisher.model.Project
 import com.fivesky.fbpublisher.model.Signing
+import com.fivesky.fbpublisher.model.Keyring
 import com.fivesky.fbpublisher.model.bundleTask
 import com.fivesky.fbpublisher.model.currentApp
 import com.fivesky.fbpublisher.model.isProductionTrack
@@ -846,7 +847,7 @@ private fun BuildBlock(draft: Project, enabled: Boolean, onChange: (Project) -> 
 /** Rarely touched build settings, folded away unless one of them is set. */
 @Composable
 private fun AdvancedBuildOptions(project: Project, onChange: (Project) -> Unit) {
-    var expanded by remember(project.id) { mutableStateOf(project.apkFilter.isNotBlank() || project.signing.enabled) }
+    var expanded by remember(project.id) { mutableStateOf(project.apkFilter.isNotBlank() || project.signing.enabled || project.signing.gradleConfig.isNotBlank()) }
     Row(
         Modifier.fillMaxWidth().clickable { expanded = !expanded }.padding(vertical = 2.dp),
         Arrangement.spacedBy(6.dp),
@@ -866,6 +867,24 @@ private fun AdvancedBuildOptions(project: Project, onChange: (Project) -> Unit) 
     HorizontalDivider()
     Text(str("build.signing"), style = MaterialTheme.typography.titleSmall)
     Text(str("build.signing_hint"), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    val configs = remember(project.path) { ProjectAnalyzer.signingConfigs(File(project.path)) }
+    if (configs.isNotEmpty() || s.gradleConfig.isNotBlank()) {
+        DropdownField(str("build.signing_source"), s.gradleConfig.ifBlank { str("build.signing_manual") }, true) { dismiss ->
+            MenuItem(str("build.signing_manual")) { set(s.copy(gradleConfig = "")); dismiss() }
+            configs.forEach { (name, c) ->
+                MenuItem(if (c.complete) name else str("build.signing_incomplete", name), enabled = c.complete) { set(s.copy(gradleConfig = name)); dismiss() }
+            }
+        }
+    }
+    if (s.gradleConfig.isNotBlank()) {
+        val c = configs[s.gradleConfig]?.takeIf { it.complete }
+        Text(
+            if (c != null) str("build.signing_from_gradle", c.storeFile, c.keyAlias) else str("run.signing_missing", s.gradleConfig),
+            style = MaterialTheme.typography.bodySmall,
+            color = if (c != null) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.error,
+        )
+        return
+    }
     Field(
         str("build.signing_store"), s.storeFile, mono = true, placeholder = str("build.signing_store_hint"),
         trailing = {
@@ -879,6 +898,10 @@ private fun AdvancedBuildOptions(project: Project, onChange: (Project) -> Unit) 
         Field(str("build.signing_store_password"), s.storePassword, secret = true) { set(s.copy(storePassword = it)) }
         Field(str("build.signing_alias"), s.keyAlias, mono = true) { set(s.copy(keyAlias = it)) }
         Field(str("build.signing_key_password"), s.keyPassword, secret = true) { set(s.copy(keyPassword = it)) }
+        if (Keyring.available || s.inKeyring) Row(verticalAlignment = Alignment.CenterVertically) {
+            Checkbox(s.inKeyring, { set(s.copy(inKeyring = it)) })
+            Text(str("build.signing_keyring"), style = MaterialTheme.typography.bodyMedium)
+        }
     }
 }
 

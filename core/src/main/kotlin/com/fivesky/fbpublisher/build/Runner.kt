@@ -1,5 +1,6 @@
 package com.fivesky.fbpublisher.build
 
+import com.fivesky.fbpublisher.analyze.ProjectAnalyzer
 import com.fivesky.fbpublisher.i18n.str
 import com.fivesky.fbpublisher.model.HookEvent
 import com.fivesky.fbpublisher.model.Project
@@ -287,10 +288,14 @@ object Runner {
         val dir = File(project.path)
         val gradlew = gradlew(project)
             ?: return@withContext report(project, HookEvent.BUILD_FAILED, LogLine.Failure(str("run.no_gradlew", dir.path)), onLine)
-        val cmd = listOf(gradlew.absolutePath) + project.gradleTask.trim().split(Regex("\\s+")) + project.signing.gradleArgs()
+        val signing = project.signing.gradleConfig.takeIf { it.isNotBlank() }?.let { name ->
+            ProjectAnalyzer.signingConfigs(dir)[name]?.takeIf { it.complete }
+                ?: return@withContext report(project, HookEvent.BUILD_FAILED, LogLine.Failure(str("run.signing_missing", name)), onLine)
+        } ?: project.signing
+        val cmd = listOf(gradlew.absolutePath) + project.gradleTask.trim().split(Regex("\\s+")) + signing.gradleArgs()
         report(project, HookEvent.BUILD_STARTED, LogLine.Info(str("run.building", project.name)), onLine)
-        if (project.signing.enabled) onLine(LogLine.Info(str("run.signing", File(project.signing.storeFile).name, project.signing.keyAlias)))
-        val code = exec(cmd, dir, onLine, shown = cmd.map(project.signing::mask))
+        if (signing.enabled) onLine(LogLine.Info(str("run.signing", File(signing.storeFile).name, signing.keyAlias)))
+        val code = exec(cmd, dir, onLine, shown = cmd.map(signing::mask))
         currentCoroutineContext().ensureActive() // a cancelled build reports as cancelled, not failed
         if (code == 0) report(project, HookEvent.BUILD_SUCCEEDED, LogLine.Success(str("run.build_ok")), onLine)
         else report(project, HookEvent.BUILD_FAILED, LogLine.Failure(str("run.build_failed", code)), onLine)

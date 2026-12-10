@@ -2,12 +2,14 @@ package com.fivesky.fbpublisher.analyze
 
 import com.fivesky.fbpublisher.i18n.str
 import com.fivesky.fbpublisher.model.Project
+import com.fivesky.fbpublisher.model.Signing
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import java.io.File
+import java.util.Properties
 
 /**
  * Turns a dropped folder into one or more [Project] configurations by reading its
@@ -119,6 +121,53 @@ object ProjectAnalyzer {
             // ponytail: one flavor dimension only; combined flavors (freeProd) stack suffixes we don't parse
             val pkg = (stringProp(own, "applicationId") ?: baseId)?.let { it + stringProp(own, "applicationIdSuffix").orEmpty() }
             FlavorInfo(name, appId, groups, pkg)
+        }
+    }
+
+    /**
+     * `android { signingConfigs { … } }` of the app module(s), by name. Values are string literals, or read from
+     * a `.properties` file the script mentions, gradle.properties, local.properties or an env var. What can't be
+     * resolved stays blank (see [Signing.complete]).
+     */
+    fun signingConfigs(projectRoot: File): Map<String, Signing> {
+        val modules = findAllGoogleServices(projectRoot).mapNotNull { moduleOf(it.parentFile) }.distinct()
+            .ifEmpty { listOf(File(projectRoot, "app").takeIf { it.isDirectory } ?: projectRoot) }
+        return modules.flatMap { signingConfigsOf(it, projectRoot) }.distinctBy { it.first }.toMap()
+    }
+
+    private fun signingConfigsOf(module: File, root: File): List<Pair<String, Signing>> {
+        val gradleFile = listOf("build.gradle.kts", "build.gradle").map { File(module, it) }.firstOrNull { it.isFile } ?: return emptyList()
+        val text = stripComments(gradleFile.readText())
+        // Not extractBlock: `signingConfigs.getByName(…)` in buildTypes may come first.
+        val open = Regex("""\bsigningConfigs\s*\{""").find(text)?.range?.last ?: return emptyList()
+        // ponytail: every properties file in one namespace, later ones win; per-object lookup if names clash.
+        val props = Properties()
+        val referenced = Regex("""["']([^"'$]+\.properties)["']""").findAll(text).map { it.groupValues[1] }
+            .map { name -> File(module, name).takeIf { it.isFile } ?: File(root, name) }
+        (listOf(File(System.getProperty("user.home"), ".gradle/gradle.properties"), File(root, "gradle.properties"), File(root, "local.properties")) + referenced)
+            .filter { it.isFile }.forEach { f -> runCatching { f.inputStream().use(props::load) } }
+
+        // Gradle's own directories in string templates ("${'$'}rootDir/release.jks"); other templates stay unresolved.
+        val dirs = Regex("""\$\{?(?:rootProject\.(?:rootDir|projectDir)|project\.rootDir|rootDir)}?""") to Regex("""\$\{?(?:project\.)?projectDir}?""")
+        fun value(body: String, name: String): String {
+            val line = body.lines().firstOrNull { Regex("""\b$name\b""").containsMatchIn(it) }
+                ?.replace(dirs.first, Regex.escapeReplacement(root.path))?.replace(dirs.second, Regex.escapeReplacement(module.path))
+                ?: return ""
+            Regex("""getenv\(\s*["']([^"']+)["']""").find(line)?.let { return System.getenv(it.groupValues[1]).orEmpty() }
+            Regex("""(?:getProperty|findProperty|gradleProperty|property)\(\s*["']([^"']+)["']|\[\s*["']([^"']+)["']\s*]""").find(line)
+                ?.let { m -> return props.getProperty(m.groupValues[1].ifEmpty { m.groupValues[2] }).orEmpty().trim() }
+            return Regex("""["']([^"'$]*)["']""").find(line.substringAfter(name))?.groupValues?.get(1).orEmpty()
+        }
+
+        return parseFlavorBlocks(readBalanced(text, open).first).map { (name, body) ->
+            val store = value(body, "storeFile").let { path ->
+                when {
+                    path.isBlank() || File(path).isAbsolute -> path
+                    "rootProject" in body.lines().first { "storeFile" in it } -> File(root, path).normalize().path
+                    else -> File(module, path).normalize().path
+                }
+            }
+            name to Signing(store, value(body, "storePassword"), value(body, "keyAlias"), value(body, "keyPassword"))
         }
     }
 

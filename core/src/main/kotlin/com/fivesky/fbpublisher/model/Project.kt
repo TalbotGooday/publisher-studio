@@ -52,7 +52,8 @@ data class Project(
 
 /**
  * Signing override, passed to Gradle as `-Pandroid.injected.signing.*`, as Android Studio's
- * "Generate Signed APK" does. Blank [storeFile] = off. Stored in plain text, like the project's own build.gradle.
+ * "Generate Signed APK" does. Blank [storeFile] = off. Passwords are stored in plain text, like the project's
+ * own build.gradle, unless [inKeyring]: then [Store] keeps them in the OS password manager ([Keyring]).
  */
 @Serializable
 data class Signing(
@@ -60,8 +61,14 @@ data class Signing(
     val storePassword: String = "",
     val keyAlias: String = "",
     val keyPassword: String = "",
+    val inKeyring: Boolean = false,
+    /** Name of a `signingConfigs` entry in build.gradle; when set it replaces the fields above, re-read on every build. */
+    val gradleConfig: String = "",
 ) {
     val enabled: Boolean get() = storeFile.isNotBlank()
+
+    /** Every value present: usable as an override. */
+    val complete: Boolean get() = listOf(storeFile, storePassword, keyAlias, keyPassword).all { it.isNotBlank() }
 
     /** Gradle arguments for the override; empty when it's off. */
     fun gradleArgs(): List<String> = if (!enabled) emptyList() else listOf(
