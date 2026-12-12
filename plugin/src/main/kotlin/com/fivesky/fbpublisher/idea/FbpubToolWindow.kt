@@ -224,7 +224,7 @@ private class HooksAction : AnAction(str("ide.hooks"), str("ide.hooks.action_abo
         val ide = e.project ?: return
         val service = e.service ?: return
         val target = service.current() ?: return
-        val dialog = HooksDialog(ide, target.hooks)
+        val dialog = HooksDialog(ide, target.hooks, service.projects().filter { it.id != target.id && it.hooks.isNotEmpty() })
         if (dialog.showAndGet()) service.setHooks(dialog.hooks)
     }
 }

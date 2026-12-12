@@ -510,7 +510,7 @@ fun App() = MaterialTheme(colorScheme = darkColorScheme()) {
         ) {
             withDraft { d ->
                 Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
-                    HooksEditor(d, enabled = !running, onChange = onChange)
+                    HooksEditor(d, projects.filter { it.id != d.id && it.hooks.isNotEmpty() }, enabled = !running, onChange = onChange)
                     if (d.hooks.isEmpty()) GuideView(Guide.WEBHOOKS)
                 }
             }
@@ -1191,11 +1191,16 @@ private fun GroupsPicker(project: Project, enabled: Boolean, onChange: (Project)
 
 /** Webhook builder: one row per hook — on/off, event, URL, optional `Name: value` headers. */
 @Composable
-private fun HooksEditor(project: Project, enabled: Boolean, onChange: (Project) -> Unit) {
+private fun HooksEditor(project: Project, others: List<Project>, enabled: Boolean, onChange: (Project) -> Unit) {
     fun update(i: Int, h: Hook) = onChange(project.copy(hooks = project.hooks.toMutableList().also { it[i] = h }))
+    var copying by remember { mutableStateOf(false) }
+    if (copying) CopyHooksDialog(others, onCopy = { onChange(project.copy(hooks = project.hooks + it)) }) { copying = false }
 
     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        CompactButton(str("hooks.add"), Icons.Default.Add, enabled) { onChange(project.copy(hooks = project.hooks + Hook())) }
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            CompactButton(str("hooks.add"), Icons.Default.Add, enabled) { onChange(project.copy(hooks = project.hooks + Hook())) }
+            CompactButton(str("hooks.copy_from"), Icons.Default.ContentCopy, enabled && others.isNotEmpty()) { copying = true }
+        }
         project.hooks.forEachIndexed { i, hook ->
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Checkbox(hook.enabled, onCheckedChange = { update(i, hook.copy(enabled = it)) }, enabled = enabled)
@@ -1217,6 +1222,43 @@ private fun HooksEditor(project: Project, enabled: Boolean, onChange: (Project) 
             ) { update(i, hook.copy(body = it)) }
         }
     }
+}
+
+/** Pick a project, tick its webhooks, append the ticked ones to the current draft. */
+@Composable
+private fun CopyHooksDialog(sources: List<Project>, onCopy: (List<Hook>) -> Unit, onDismiss: () -> Unit) {
+    var source by remember { mutableStateOf(sources.first()) }
+    var picked by remember(source) { mutableStateOf(source.hooks.indices.toSet()) }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(str("hooks.copy_title")) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                DropdownField(str("hooks.copy_source"), source.name, enabled = true, Modifier.fillMaxWidth()) { dismiss ->
+                    sources.forEach { p -> MenuItem(p.name) { source = p; dismiss() } }
+                }
+                Column(Modifier.verticalScroll(rememberScrollState())) {
+                    source.hooks.forEachIndexed { i, h ->
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Checkbox(i in picked, onCheckedChange = { picked = if (it) picked + i else picked - i })
+                            Text(
+                                "${h.event.name.lowercase()} → ${h.url.ifBlank { str("common.none") }}",
+                                style = MaterialTheme.typography.bodySmall,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            Button(onClick = { onCopy(source.hooks.filterIndexed { i, _ -> i in picked }); onDismiss() }, enabled = picked.isNotEmpty()) {
+                Text(str("hooks.copy_confirm", picked.size))
+            }
+        },
+        dismissButton = { TextButton(onClick = onDismiss) { Text(str("common.cancel")) } },
+    )
 }
 
 @Composable

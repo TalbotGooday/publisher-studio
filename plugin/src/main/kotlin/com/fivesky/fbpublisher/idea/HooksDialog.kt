@@ -4,7 +4,13 @@ import com.fivesky.fbpublisher.i18n.str
 import com.fivesky.fbpublisher.model.Hook
 import com.fivesky.fbpublisher.model.HookEvent
 import com.fivesky.fbpublisher.guide.Guide
+import com.intellij.icons.AllIcons
+import com.intellij.openapi.actionSystem.ActionUpdateThread
+import com.intellij.openapi.actionSystem.AnActionEvent
+import com.intellij.openapi.project.DumbAwareAction
 import com.intellij.openapi.ui.ComboBox
+import com.intellij.ui.CheckBoxList
+import com.intellij.ui.SimpleListCellRenderer
 import com.intellij.openapi.ui.DialogBuilder
 import com.intellij.openapi.ui.DialogWrapper
 import com.intellij.ui.DocumentAdapter
@@ -23,9 +29,11 @@ import javax.swing.ListSelectionModel
 import javax.swing.event.DocumentEvent
 import javax.swing.table.AbstractTableModel
 import com.intellij.openapi.project.Project as IdeProject
+import com.fivesky.fbpublisher.model.Project as FbProject
 
 /** Webhook builder: one row per hook (on/off, event, URL); headers of the selected row below. */
-class HooksDialog(ide: IdeProject, initial: List<Hook>) : DialogWrapper(ide) {
+/** [others]: projects whose webhooks can be copied in. */
+class HooksDialog(private val ide: IdeProject, initial: List<Hook>, private val others: List<FbProject>) : DialogWrapper(ide) {
 
     private val rows = initial.toMutableList()
     val hooks: List<Hook> get() = rows.toList()
@@ -103,6 +111,18 @@ class HooksDialog(ide: IdeProject, initial: List<Hook>) : DialogWrapper(ide) {
                 rows.removeAt(i)
                 model.fireTableRowsDeleted(i, i)
             }
+            .addExtraAction(object : DumbAwareAction(str("hooks.copy_from"), null, AllIcons.Actions.Copy) {
+                override fun getActionUpdateThread() = ActionUpdateThread.EDT
+                override fun update(e: AnActionEvent) { e.presentation.isEnabled = others.isNotEmpty() }
+                override fun actionPerformed(e: AnActionEvent) {
+                    stopEditing()
+                    val pick = CopyHooksDialog(ide, others)
+                    if (!pick.showAndGet() || pick.picked.isEmpty()) return
+                    val from = rows.size
+                    rows += pick.picked
+                    model.fireTableRowsInserted(from, rows.lastIndex)
+                }
+            })
             .disableUpDownActions()
             .createPanel()
         return panel {
@@ -133,4 +153,34 @@ class HooksDialog(ide: IdeProject, initial: List<Hook>) : DialogWrapper(ide) {
         stopEditing() // keep a URL that is still being typed
         super.doOKAction()
     }
+}
+
+/** Pick a source project, tick which of its webhooks to copy. */
+private class CopyHooksDialog(ide: IdeProject, private val sources: List<FbProject>) : DialogWrapper(ide) {
+    private val source = ComboBox(sources.toTypedArray()).apply {
+        renderer = SimpleListCellRenderer.create("") { it.name }
+    }
+    private val list = CheckBoxList<Int>()
+
+    /** Ticked hooks of the chosen project, in their original order. */
+    val picked: List<Hook>
+        get() = (source.selectedItem as FbProject).hooks.filterIndexed { i, _ -> list.isItemSelected(i) }
+
+    init {
+        title = str("hooks.copy_title")
+        source.addActionListener { fill() }
+        fill()
+        init()
+    }
+
+    private fun fill() {
+        val hooks = (source.selectedItem as FbProject).hooks
+        list.clear()
+        hooks.forEachIndexed { i, h -> list.addItem(i, "${h.event.name.lowercase()} → ${h.url.ifBlank { str("common.none") }}", true) }
+    }
+
+    override fun createCenterPanel(): JComponent = panel {
+        row(str("hooks.copy_source")) { cell(source).align(AlignX.FILL) }
+        row { cell(JBScrollPane(list)).align(AlignX.FILL).align(AlignY.FILL) }.resizableRow()
+    }.apply { preferredSize = java.awt.Dimension(560, 320) }
 }
